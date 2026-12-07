@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { toast } from "../context/ToastContext";
-import { BOM, Product, ProductionOrder, InventoryItem, QualityInspection, Warehouse } from '../types';
+import { BOM, Company, Product, ProductionOrder, InventoryItem, QualityInspection, Warehouse } from '../types';
 import Pagination from './Pagination';
 import { 
   PlusCircle, 
@@ -27,16 +27,20 @@ import {
   FileText,
   RotateCcw,
   Sparkles,
-  Ban
+  Ban,
+  Printer
 } from 'lucide-react';
 import { exportManufacturingToExcel } from '../utils/excelExport';
 import { formatCOP, parseDecimal, formatQuantity } from '../utils/currencyUtils';
 import { DecimalInput } from './common/DecimalInput';
 import { BOMModal } from './manufacturing/BOMModal';
 import { ProductionOrderDetailModal } from './manufacturing/ProductionOrderDetailModal';
+import { ProductionOrderPrintModal } from './manufacturing/ProductionOrderPrintModal';
+import { PrintableProductionOrderData } from '../utils/productionOrderPdf';
 import { UnitCostFloatingTag } from './common/UnitCostFloatingTag';
 import { PricingCalculator } from './pricing/PricingCalculator';
 import { ChemicalFormulationCalculator } from './manufacturing/ChemicalFormulationCalculator';
+import { calculateMaterialSubtotal } from '../utils/manufacturingCost';
 
 interface ManufacturingViewProps {
   boms: BOM[];
@@ -55,6 +59,7 @@ interface ManufacturingViewProps {
   deleteBOM?: (id: string) => void;
   addProduct?: (prod: Omit<Product, 'id'>) => void;
   currentCompanyId?: string;
+  company?: Company;
 }
 
 export default function ManufacturingView({
@@ -73,7 +78,8 @@ export default function ManufacturingView({
   updateBOM,
   deleteBOM,
   addProduct,
-  currentCompanyId = 'co-1'
+  currentCompanyId = 'co-1',
+  company
 }: ManufacturingViewProps) {
   const [activeTab, setActiveTab] = useState<'orders' | 'recipes' | 'formulation' | 'pricing'>('orders');
   
@@ -94,18 +100,6 @@ export default function ManufacturingView({
   const [productionHours, setProductionHours] = useState(2);
   const [laborHourlyRate, setLaborHourlyRate] = useState(0);
   const [overheadHourlyRate, setOverheadHourlyRate] = useState(0);
-
-  // Lógica matemática para cálculo de subtotal de insumos:
-  // Si la U.M. es gramos ('g', 'gr'), el costo unitario ingresado está expresado en $/kg.
-  // Regla: Subtotal ($) = (Cantidad en gramos ÷ 1000) × Costo Unitario por Kilo.
-  // Para unidades ('UND', 'u', frascos, tapas, etiquetas) o litros ('L'): Subtotal ($) = Cantidad × Costo Unitario.
-  const calculateMaterialSubtotal = (qty: number, unitCost: number, unitOfMeasure?: string): number => {
-    const uom = (unitOfMeasure || '').trim().toLowerCase();
-    if (uom === 'g' || uom === 'gr' || uom === 'gramos' || uom === 'gramo') {
-      return Number(((qty / 1000) * unitCost).toFixed(2));
-    }
-    return Number((qty * unitCost).toFixed(2));
-  };
 
   // Editable batch ingredients state for this specific order
   interface OrderLauncherItem {
@@ -139,6 +133,137 @@ export default function ManufacturingView({
   const [isBOMModalOpen, setIsBOMModalOpen] = useState(false);
   const [editingBOM, setEditingBOM] = useState<BOM | null>(null);
   const [viewingOrder, setViewingOrder] = useState<ProductionOrder | null>(null);
+  const [printingOrderData, setPrintingOrderData] = useState<PrintableProductionOrderData | null>(null);
+
+  // Build printable Production Order data from Lanzador de OP
+  const handlePrintFromLauncher = () => {
+    if (!selectedBOMId) {
+      toast.warning("Seleccione una Ficha Técnica / Receta BOM para imprimir.", "Receta Requerida");
+      return;
+    }
+    const targetBOM = boms.find((b) => b.id === selectedBOMId);
+    if (!targetBOM) {
+      toast.warning("La receta seleccionada no es válida.", "Receta Inválida");
+      return;
+    }
+    if (!prodQty || prodQty <= 0) {
+      toast.warning("Ingrese una cantidad válida mayor a cero para imprimir la orden.", "Cantidad Requerida");
+      return;
+    }
+
+    const finProd = products.find((p) => p.id === targetBOM.finishedProductId);
+    const rawWhObj = warehouses.find((w) => w.id === rawWhId);
+    const finWhObj = warehouses.find((w) => w.id === finWhId);
+    const is30L =
+      targetBOM.id === 'bom-jabon-potasico-30l' ||
+      targetBOM.version?.toLowerCase().includes('30 l') ||
+      targetBOM.version?.toLowerCase().includes('30l');
+    const baseBatch = is30L ? 30 : 1;
+    const scaleFactor = is30L ? Number((prodQty / 30).toFixed(3)) : 1;
+
+    setPrintingOrderData({
+      orderNumber: `OP-${1001 + productionOrders.length} (BORRADOR)`,
+      isDraft: true,
+      statusLabel: 'BORRADOR / PRE-OP',
+      startDate: new Date().toISOString().substring(0, 10),
+      dueDate: dueDate || new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString().substring(0, 10),
+      lotNumber: customLot || `L-${new Date().toISOString().substring(0, 7).replace('-', '')}-01`,
+      responsible: responsiblePerson || 'WASHINGTON',
+      productName: finProd?.name || targetBOM.name || 'Producto Terminado',
+      productSku: finProd?.sku,
+      productUnit: finProd?.unitOfMeasure || 'UND',
+      bomVersion: targetBOM.version,
+      quantity: prodQty,
+      baseBatchLiters: baseBatch,
+      scaleFactor,
+      rawWarehouseName: rawWhObj?.name || 'Bodega de Materia Prima',
+      finishedWarehouseName: finWhObj?.name || 'Bodega de Terminados',
+      productionHours,
+      laborHourlyRate,
+      overheadHourlyRate,
+      materialsCost: Number(estimatedMaterialsCost.toFixed(2)),
+      laborCost: estimatedLaborCost,
+      overheadCost: estimatedOverheadCost,
+      totalLotCost: Number(totalEstimatedCost.toFixed(2)),
+      unitEstimatedCost: Number(unitEstimatedCost.toFixed(2)),
+      qualityStandard: targetBOM.standards,
+      items: customOrderItems.map((item) => ({
+        name: item.name,
+        unitOfMeasure: item.unitOfMeasure,
+        plannedQty: item.plannedQty,
+        requiredQty: item.requiredQty,
+        unitCost: item.unitCost,
+        subtotal: calculateMaterialSubtotal(item.requiredQty, item.unitCost, item.unitOfMeasure),
+        category: item.category,
+      })),
+      company,
+    });
+  };
+
+  // Build printable Production Order data from a saved OP row
+  const handlePrintSavedOrder = (po: ProductionOrder) => {
+    const targetBOM = boms.find((b) => b.id === po.bomId);
+    const finProd = products.find((p) => p.id === targetBOM?.finishedProductId);
+    const rawWhObj = warehouses.find((w) => w.id === po.rawWarehouseId);
+    const finWhObj = warehouses.find((w) => w.id === po.finishedWarehouseId);
+
+    const items = (targetBOM?.items || []).map((bomItem) => {
+      const mat = products.find((p) => p.id === bomItem.productId);
+      const qty = Number((bomItem.quantity * po.quantity).toFixed(3));
+      const matchingStock = inventory.filter(
+        (inv) => inv.productId === bomItem.productId && inv.warehouseId === (po.rawWarehouseId || rawWhId)
+      );
+      const slot = matchingStock.find((inv) => inv.quantity > 0) || matchingStock[0];
+      const unitCost = slot ? slot.avgCost : (mat?.cost || 0);
+      const uom = mat?.unitOfMeasure || 'UND';
+      return {
+        name: mat?.name || 'Insumo',
+        unitOfMeasure: uom,
+        plannedQty: qty,
+        requiredQty: qty,
+        unitCost,
+        subtotal: calculateMaterialSubtotal(qty, unitCost, uom),
+        category: mat?.category,
+      };
+    });
+
+    const computedMaterials = items.reduce((s, i) => s + i.subtotal, 0);
+    const laborCost = po.costsReal?.labor ?? po.costEstimates.labor;
+    const overheadCost = po.costsReal?.overhead ?? po.costEstimates.overhead;
+    const materialsCost = po.costsReal?.materials ?? (items.length > 0 ? computedMaterials : po.costEstimates.materials);
+    const totalLotCost = materialsCost + laborCost + overheadCost;
+    const unitEstimatedCost = po.quantity > 0 ? totalLotCost / po.quantity : 0;
+
+    setPrintingOrderData({
+      orderNumber: po.orderNumber,
+      isDraft: false,
+      statusLabel: po.status,
+      startDate: po.startDate,
+      dueDate: po.dueDate,
+      lotNumber: po.generatedLot || 'Sin lote',
+      responsible: po.responsible || 'WASHINGTON',
+      productName: finProd?.name || targetBOM?.name || 'Producto Terminado',
+      productSku: finProd?.sku,
+      productUnit: finProd?.unitOfMeasure || 'UND',
+      bomVersion: targetBOM?.version,
+      quantity: po.quantity,
+      baseBatchLiters: po.baseBatchLiters || (targetBOM?.id === 'bom-jabon-potasico-30l' ? 30 : 1),
+      scaleFactor: po.scaleFactor,
+      rawWarehouseName: rawWhObj?.name || 'Bodega de Materia Prima',
+      finishedWarehouseName: finWhObj?.name || 'Bodega de Terminados',
+      productionHours: po.productionHours ?? 2,
+      laborHourlyRate: po.laborHourlyRate ?? 0,
+      overheadHourlyRate: po.overheadHourlyRate ?? 0,
+      materialsCost: Number(materialsCost.toFixed(2)),
+      laborCost,
+      overheadCost,
+      totalLotCost: Number(totalLotCost.toFixed(2)),
+      unitEstimatedCost: Number(unitEstimatedCost.toFixed(2)),
+      qualityStandard: targetBOM?.standards,
+      items,
+      company,
+    });
+  };
 
   // Cancel order handler
   const handleCancelOrder = (order: ProductionOrder) => {
@@ -647,7 +772,7 @@ export default function ManufacturingView({
                   const finProd = products.find(p => p.id === bom.finishedProductId);
                   const totalMaterialsCost = bom.items.reduce((sum, item) => {
                     const mat = products.find(p => p.id === item.productId);
-                    return sum + (item.quantity * (mat ? mat.cost : 0));
+                    return sum + calculateMaterialSubtotal(item.quantity, mat ? mat.cost : 0, mat?.unitOfMeasure);
                   }, 0);
 
                   return (
@@ -700,7 +825,7 @@ export default function ManufacturingView({
                           <div className="space-y-1 max-h-40 overflow-y-auto pr-1 text-xs">
                             {bom.items.map((item, idx) => {
                               const mat = products.find(p => p.id === item.productId);
-                              const lineCost = item.quantity * (mat ? mat.cost : 0);
+                              const lineCost = calculateMaterialSubtotal(item.quantity, mat ? mat.cost : 0, mat?.unitOfMeasure);
                               return (
                                 <div
                                   key={idx}
@@ -711,7 +836,7 @@ export default function ManufacturingView({
                                       {mat ? mat.name : 'Insumo'}
                                     </span>
                                     <span className="block text-[9.5px] text-slate-400 font-mono">
-                                      {item.quantity} {mat?.unitOfMeasure || 'UND'}
+                                      {item.quantity} {mat?.unitOfMeasure || 'UND'} · {formatCOP(mat ? mat.cost : 0)}/{mat?.unitOfMeasure?.toLowerCase() === 'g' ? 'kg' : (mat?.unitOfMeasure || 'u')}
                                     </span>
                                   </div>
                                   <span className="font-mono text-slate-600 dark:text-slate-400 font-medium whitespace-nowrap">
@@ -1349,13 +1474,26 @@ export default function ManufacturingView({
                     </div>
                   </div>
 
-                  <button
-                    onClick={launchOrder}
-                    className="px-5 py-2.5 text-center bg-blue-600 hover:bg-blue-500 font-semibold text-xs text-white shadow-md transition-all rounded-xl uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer ml-auto"
-                  >
-                    <PlusCircle className="w-4 h-4" />
-                    <span>Lanzar Orden de Fabricación</span>
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 ml-auto">
+                    <button
+                      type="button"
+                      onClick={handlePrintFromLauncher}
+                      className="px-4 py-2.5 text-center bg-slate-800 hover:bg-slate-700 dark:bg-slate-800 dark:hover:bg-slate-700 font-semibold text-xs text-white border border-slate-700 shadow-sm transition-all rounded-xl uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                      title="Imprimir o descargar en PDF la Orden de Producción actual"
+                    >
+                      <Printer className="w-4 h-4 text-amber-400" />
+                      <span>Imprimir Orden de Producción</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={launchOrder}
+                      className="px-5 py-2.5 text-center bg-blue-600 hover:bg-blue-500 font-semibold text-xs text-white shadow-md transition-all rounded-xl uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <PlusCircle className="w-4 h-4" />
+                      <span>Lanzar Orden de Fabricación</span>
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -1458,6 +1596,15 @@ export default function ManufacturingView({
                                 >
                                   <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                                   <span>Ficha</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handlePrintSavedOrder(po)}
+                                  className="p-1.5 rounded-xl bg-blue-50 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800 hover:bg-blue-100 dark:hover:bg-blue-900/50 transition-all cursor-pointer shadow-xs"
+                                  title="Imprimir Orden de Producción / Descargar PDF"
+                                >
+                                  <Printer className="w-3.5 h-3.5" />
                                 </button>
 
                                 {po.status !== 'cancelada' && po.status !== 'completada' && (
@@ -1695,6 +1842,15 @@ export default function ManufacturingView({
             }
             setViewingOrder(null);
           }}
+          company={company}
+        />
+      )}
+
+      {/* PRODUCTION ORDER PRINT PREVIEW & PDF MODAL */}
+      {printingOrderData && (
+        <ProductionOrderPrintModal
+          data={printingOrderData}
+          onClose={() => setPrintingOrderData(null)}
         />
       )}
 

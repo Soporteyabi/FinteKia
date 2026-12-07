@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ProductionOrder, BOM, Product, Warehouse } from '../../types';
+import { Company, ProductionOrder, BOM, Product, Warehouse } from '../../types';
 import { formatCOP, formatQuantity } from '../../utils/currencyUtils';
 import { DecimalInput } from '../common/DecimalInput';
 import { toast } from '../../context/ToastContext';
@@ -20,6 +20,9 @@ import {
   Ban
 } from 'lucide-react';
 import { calculatePricingAndProfitability } from '../../utils/pricingEngine';
+import { calculateMaterialSubtotal } from '../../utils/manufacturingCost';
+import { ProductionOrderPrintModal } from './ProductionOrderPrintModal';
+import { PrintableProductionOrderData } from '../../utils/productionOrderPdf';
 
 interface ProductionOrderDetailModalProps {
   order: ProductionOrder;
@@ -30,6 +33,7 @@ interface ProductionOrderDetailModalProps {
   onUpdateOrder: (updated: ProductionOrder) => void;
   onUpdateStatus: (id: string, status: ProductionOrder['status']) => void;
   onDeleteOrder?: (id: string) => void;
+  company?: Company;
 }
 
 export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProps> = ({
@@ -41,6 +45,7 @@ export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProp
   onUpdateOrder,
   onUpdateStatus,
   onDeleteOrder,
+  company,
 }) => {
   const finProd = products.find(p => p.id === bom?.finishedProductId);
   const rawWh = warehouses.find(w => w.id === order.rawWarehouseId);
@@ -57,6 +62,7 @@ export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProp
   const [lotNumber, setLotNumber] = useState<string>(order.generatedLot || 'L-202610-01');
   const [precioVentaComercial, setPrecioVentaComercial] = useState<number>(6450.0);
   const [margenEsperadoPct, setMargenEsperadoPct] = useState<number>(46.0);
+  const [printPreviewData, setPrintPreviewData] = useState<PrintableProductionOrderData | null>(null);
 
   // Real items overrides (e.g. if entered in real testing)
   const [realValues, setRealValues] = useState<Record<string, number>>(() => {
@@ -118,7 +124,7 @@ export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProp
 
       if (isEmpaque) {
         const costPerUnit = prod.cost;
-        const subtotal = plannedQty * costPerUnit;
+        const subtotal = calculateMaterialSubtotal(plannedQty, costPerUnit, prod.unitOfMeasure);
         totalPackagingCost += subtotal;
 
         packagingItems.push({
@@ -130,11 +136,10 @@ export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProp
           subtotalCost: subtotal
         });
       } else {
-        // Chemical formulation: unit is 'g'. Product cost in store is $/kg.
+        // Chemical formulation: unit is 'g' (cost is $/kg) or 'KG'/'L'
         const costPerKg = prod.cost;
-        // In the Excel, subtotal cost = (quantity in g / 1000) * costPerKg
         const qtyToCharge = realQty > 0 ? realQty : plannedQty;
-        const subtotal = Number(((qtyToCharge / 1000) * costPerKg).toFixed(2));
+        const subtotal = calculateMaterialSubtotal(qtyToCharge, costPerKg, prod.unitOfMeasure || 'g');
         totalChemicalCost += subtotal;
 
         let observations = '';
@@ -199,7 +204,56 @@ export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProp
   };
 
   const handlePrint = () => {
-    window.print();
+    const allItems = [
+      ...chemicalItems.map((c) => ({
+        name: c.product.name,
+        unitOfMeasure: c.product.unitOfMeasure || 'g',
+        plannedQty: c.plannedQty,
+        requiredQty: c.realQty,
+        unitCost: c.costPerKg,
+        subtotal: c.subtotalCost,
+        category: c.product.category,
+      })),
+      ...packagingItems.map((pk) => ({
+        name: pk.product.name,
+        unitOfMeasure: pk.product.unitOfMeasure || 'UND',
+        plannedQty: pk.plannedQty,
+        requiredQty: pk.realQty,
+        unitCost: pk.costPerUnit,
+        subtotal: pk.subtotalCost,
+        category: pk.product.category,
+      })),
+    ];
+
+    setPrintPreviewData({
+      orderNumber: order.orderNumber,
+      isDraft: false,
+      statusLabel: status,
+      startDate: order.startDate,
+      dueDate: order.dueDate,
+      lotNumber: lotNumber,
+      responsible: responsible,
+      productName: finProd?.name || bom?.name || 'Jabón Líquido Potásico',
+      productSku: finProd?.sku,
+      productUnit: finProd?.unitOfMeasure || 'L',
+      bomVersion: bom?.version,
+      quantity: order.quantity,
+      baseBatchLiters,
+      scaleFactor,
+      rawWarehouseName: rawWh?.name || 'Bodega de Insumos',
+      finishedWarehouseName: finWh?.name || 'Bodega de Terminados',
+      productionHours: order.productionHours || 0,
+      laborHourlyRate: order.laborHourlyRate || 0,
+      overheadHourlyRate: order.overheadHourlyRate || 0,
+      materialsCost: Number((totalChemicalCost + totalPackagingCost).toFixed(2)),
+      laborCost,
+      overheadCost,
+      totalLotCost: Number(totalLotCost.toFixed(2)),
+      unitEstimatedCost: Number(costPerLiter.toFixed(2)),
+      qualityStandard: bom?.standards,
+      items: allItems,
+      company,
+    });
   };
 
   return (
@@ -805,6 +859,13 @@ export const ProductionOrderDetailModal: React.FC<ProductionOrderDetailModalProp
         </div>
 
       </div>
+
+      {printPreviewData && (
+        <ProductionOrderPrintModal
+          data={printPreviewData}
+          onClose={() => setPrintPreviewData(null)}
+        />
+      )}
     </div>
   );
 };

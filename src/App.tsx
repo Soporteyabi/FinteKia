@@ -35,6 +35,7 @@ import ModuleNavigationHeader from './components/ModuleNavigationHeader';
 import QuickSearchModal from './components/QuickSearchModal';
 import { VIEW_METADATA_MAP, CONNECTED_MODULES_MAP } from './utils/navigationConfig';
 import { isDateInLockedPeriod } from './lib/fiscalPeriodManager';
+import { calculateMaterialSubtotal } from './utils/manufacturingCost';
 
 export default function App() {
   const [state, setState] = useState<AppState>(getInitialState());
@@ -694,9 +695,16 @@ export default function App() {
         quantity: p.quantity,
         startDate: p.startDate,
         dueDate: p.dueDate,
-        status: 'pendiente',
+        status: p.status || 'pendiente',
         costEstimates: p.costEstimates,
-        generatedLot: `LOT-2606-${nextId.substring(3)}`,
+        costsReal: p.costsReal,
+        generatedLot: p.generatedLot || `LOT-2606-${nextId.substring(3)}`,
+        responsible: p.responsible,
+        scaleFactor: p.scaleFactor,
+        baseBatchLiters: p.baseBatchLiters,
+        actualProducedQuantity: p.actualProducedQuantity,
+        yieldPercentage: p.yieldPercentage,
+        wasteLiters: p.wasteLiters,
         rawWarehouseId: p.rawWarehouseId,
         finishedWarehouseId: p.finishedWarehouseId,
         productionHours: p.productionHours,
@@ -774,13 +782,14 @@ export default function App() {
           
           targetBOM.items.forEach((bomItem) => {
             const consumedQty = bomItem.quantity * completedOrder.quantity;
+            const matProduct = prev.products.find(p => p.id === bomItem.productId);
             
             // Look for matching lot records with stock first, otherwise fallback to the first slot or catalog unit cost
             const invItemsInWh = updatedInv.filter(item => item.productId === bomItem.productId && item.warehouseId === rawWh);
             const activeStockSlot = invItemsInWh.find(item => item.quantity > 0) || invItemsInWh[0];
-            const materialUnitCost = activeStockSlot ? activeStockSlot.avgCost : (prev.products.find(p => p.id === bomItem.productId)?.cost || 0);
+            const materialUnitCost = activeStockSlot ? activeStockSlot.avgCost : (matProduct?.cost || 0);
             
-            actualMaterialsCost += (consumedQty * materialUnitCost);
+            actualMaterialsCost += calculateMaterialSubtotal(consumedQty, materialUnitCost, matProduct?.unitOfMeasure);
           });
 
           // Labor and Overhead estimates or configuration
@@ -2236,6 +2245,7 @@ export default function App() {
                     updateProductionOrder={handleUpdateProductionOrder}
                     deleteProductionOrder={handleDeleteProductionOrder}
                     currentCompanyId={activeCompany.id}
+                    company={activeCompany}
                   />
                 )
               )}

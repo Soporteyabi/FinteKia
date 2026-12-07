@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { toast } from "../context/ToastContext";
 import { BOM, Product, ProductionOrder, InventoryItem, Tercero, Warehouse } from '../types';
 import { THEMES_MAP } from './Sidebar';
+import { calculateMaterialSubtotal } from '../utils/manufacturingCost';
 
 interface PlanningViewProps {
   boms: BOM[];
@@ -121,7 +122,10 @@ export default function PlanningView({
   });
 
   const totalBacklogDeficitValue = activeBacklogRequirements.reduce(
-    (sum, req) => sum + (req.deficit * req.unitCost), 0
+    (sum, req) => {
+      const prod = getProduct(req.productId);
+      return sum + calculateMaterialSubtotal(req.deficit, req.unitCost, prod?.unitOfMeasure);
+    }, 0
   );
 
   // ----------------------------------------------------
@@ -147,7 +151,7 @@ export default function PlanningView({
           availableStock,
           deficit,
           unitCost: cost,
-          extendedCost: requiredQty * cost
+          extendedCost: calculateMaterialSubtotal(requiredQty, cost, material?.unitOfMeasure)
         };
       })
     : [];
@@ -228,7 +232,10 @@ export default function PlanningView({
     }
 
     const providerName = terceros.find(t => t.id === selectedProviderId)?.name || 'Proveedor';
-    const subtotal = suggestedItemsToBuy.reduce((sum, item) => sum + (item.qty * item.unitCost), 0);
+    const subtotal = suggestedItemsToBuy.reduce((sum, item) => {
+      const prod = getProduct(item.productId);
+      return sum + calculateMaterialSubtotal(item.qty, item.unitCost, prod?.unitOfMeasure);
+    }, 0);
     const totalTax = subtotal * 0.19; // Standard 19% IVA
     const totalWithTax = subtotal + totalTax;
 
@@ -671,7 +678,7 @@ export default function PlanningView({
                             </div>
                           </td>
                           <td className={`py-3 px-4 text-right font-mono font-bold ${isDeficit ? 'text-rose-400' : 'text-slate-450'}`}>
-                            {formatCOP(req.deficit * req.unitCost)}
+                            {formatCOP(calculateMaterialSubtotal(req.deficit, req.unitCost, ingredient?.unitOfMeasure))}
                           </td>
                           <td className="py-3 px-4 text-center">
                             {isDeficit ? (

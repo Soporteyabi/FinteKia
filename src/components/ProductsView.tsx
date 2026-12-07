@@ -8,6 +8,7 @@ import { toast } from '../context/ToastContext';
 import { formatCOP, parseDecimal } from '../utils/currencyUtils';
 import { DecimalInput } from './common/DecimalInput';
 import { UnitCostFloatingTag } from './common/UnitCostFloatingTag';
+import { calculateMaterialSubtotal } from '../utils/manufacturingCost';
 
 interface ProductsViewProps {
   products: Product[];
@@ -90,7 +91,7 @@ export default function ProductsView({
       const stock = stockInfo ? stockInfo.total : 0;
       
       if (p.type !== 'servicio') {
-        totalCostVal += stock * p.cost;
+        totalCostVal += calculateMaterialSubtotal(stock, p.cost, p.unitOfMeasure);
         totalSaleVal += stock * p.price;
         const threshold = p.minStock !== undefined ? p.minStock : 5;
         if (stock <= threshold) {

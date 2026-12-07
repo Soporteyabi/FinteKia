@@ -1013,10 +1013,25 @@ export const getInitialState = (): AppState => {
             });
           }
 
+          if (parsed.products) {
+            const potFinProd = parsed.products.find((p: any) => p.id === 'prod-jabon-potasico-1l');
+            if (potFinProd && potFinProd.cost > 100000) {
+              potFinProd.cost = 4396.51;
+            }
+          }
+
           if (parsed.productionOrders) {
             parsed.productionOrders.forEach((po: any) => {
               if (po.rawWarehouseId === 'wh-dy-1') po.rawWarehouseId = 'wh-1';
               if (po.finishedWarehouseId === 'wh-dy-2') po.finishedWarehouseId = 'wh-2';
+              if (po.bomId === 'bom-jabon-potasico-30l') {
+                if (po.costEstimates && po.costEstimates.materials > (po.quantity || 1) * 50000) {
+                  po.costEstimates.materials = Number((po.costEstimates.materials / 1000).toFixed(2));
+                }
+                if (po.costsReal && po.costsReal.materials > (po.quantity || 1) * 50000) {
+                  po.costsReal.materials = Number((po.costsReal.materials / 1000).toFixed(2));
+                }
+              }
             });
             if (!parsed.productionOrders.some((po: any) => po.id === 'po-dy-0001')) {
               const potOrder = INITIAL_PRODUCTION_ORDERS.find(po => po.id === 'po-dy-0001');

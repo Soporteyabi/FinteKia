@@ -15,6 +15,7 @@ import {
   Company
 } from '../types';
 import { toast } from '../context/ToastContext';
+import { calculateMaterialSubtotal } from './manufacturingCost';
 
 /**
  * Utility to calculate optimal column widths for Excel sheets
@@ -296,8 +297,9 @@ export function exportProductsToExcel(
       'N° Lote': inv.lotNumber || 'S/L',
       'Fecha Vencimiento': inv.expirationDate || 'N/A',
       'Cantidad Disponible': inv.quantity,
+      'Unidad de Medida': prod?.unitOfMeasure || 'UND',
       'Costo Promedio (CPP)': inv.avgCost,
-      'Valorización Total': Math.round(inv.quantity * inv.avgCost)
+      'Valorización Total': Math.round(calculateMaterialSubtotal(inv.quantity, inv.avgCost, prod?.unitOfMeasure))
     };
   });
 
@@ -860,7 +862,7 @@ export function exportWarehouseStockToExcel(
   const stockData = inventory.map((inv) => {
     const wh = warehouses.find((w) => w.id === inv.warehouseId);
     const prod = products.find((p) => p.id === inv.productId);
-    const valuation = Math.round(inv.quantity * inv.avgCost);
+    const valuation = Math.round(calculateMaterialSubtotal(inv.quantity, inv.avgCost, prod?.unitOfMeasure));
 
     return {
       'Bodega / Planta': wh?.name || inv.warehouseId,

@@ -5,6 +5,7 @@ import { THEMES_MAP } from './Sidebar';
 import { ConfirmModal } from './ConfirmModal';
 import Pagination from './Pagination';
 import { exportWarehouseStockToExcel } from '../utils/excelExport';
+import { calculateMaterialSubtotal } from '../utils/manufacturingCost';
 
 interface WarehousesAndPlantViewProps {
   warehouses: Warehouse[];
@@ -172,7 +173,10 @@ export default function WarehousesAndPlantView({
     const whObj = warehouses.find(w => w.id === whId);
     return inventory
       .filter(item => item.warehouseId === whId || (whObj && item.warehouseId === whObj.name))
-      .reduce((acc, item) => acc + (item.quantity * item.avgCost), 0);
+      .reduce((acc, item) => {
+        const prod = products.find(p => p.id === item.productId);
+        return acc + calculateMaterialSubtotal(item.quantity, item.avgCost, prod?.unitOfMeasure);
+      }, 0);
   };
 
   const calculateWarehouseTotalUnits = (whId: string) => {
@@ -183,7 +187,10 @@ export default function WarehousesAndPlantView({
   };
 
   // General stock stats
-  const totalStockValuation = inventory.reduce((acc, item) => acc + (item.quantity * item.avgCost), 0);
+  const totalStockValuation = inventory.reduce((acc, item) => {
+    const prod = products.find(p => p.id === item.productId);
+    return acc + calculateMaterialSubtotal(item.quantity, item.avgCost, prod?.unitOfMeasure);
+  }, 0);
   const totalStockUnits = inventory.reduce((acc, item) => acc + item.quantity, 0);
   const activeControlLotsCount = inventory.filter(item => item.quantity > 0).length;
 
@@ -1034,9 +1041,9 @@ export default function WarehousesAndPlantView({
                     </tr>
                   ) : (
                     paginatedInventoryItems.map((item) => {
-                      const value = item.quantity * item.avgCost;
-                      const whNameStr = warehouses.find(w => w.id === item.warehouseId || w.name === item.warehouseId)?.name || item.warehouseId || 'Desconocido';
                       const prod = products.find(p => p.id === item.productId);
+                      const value = calculateMaterialSubtotal(item.quantity, item.avgCost, prod?.unitOfMeasure);
+                      const whNameStr = warehouses.find(w => w.id === item.warehouseId || w.name === item.warehouseId)?.name || item.warehouseId || 'Desconocido';
                       const prodType = prod?.type || 'materia_prima';
 
                       let exponentBadgeClass = '';
@@ -1088,8 +1095,12 @@ export default function WarehousesAndPlantView({
                               {exponentTextLabel}
                             </span>
                           </td>
-                          <td className="py-3 px-4 text-right font-mono font-bold text-blue-500">{item.quantity} Unds</td>
-                          <td className="py-3 px-4 text-right font-mono text-slate-400">{formatCOP(item.avgCost)}</td>
+                          <td className="py-3 px-4 text-right font-mono font-bold text-blue-500">
+                            {item.quantity} {prod?.unitOfMeasure || 'Unds'}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono text-slate-400">
+                            {formatCOP(item.avgCost)}{prod?.unitOfMeasure?.toLowerCase() === 'g' ? '/kg' : ''}
+                          </td>
                           <td className="py-3 px-4 text-right font-mono font-bold text-emerald-500">{formatCOP(value)}</td>
                         </tr>
                       );
@@ -1212,7 +1223,8 @@ export default function WarehousesAndPlantView({
                     </tr>
                   ) : (
                     paginatedMovements.map((m) => {
-                      const totalMovVal = m.quantity * m.cost;
+                      const movProd = products.find(p => p.id === m.productId);
+                      const totalMovVal = calculateMaterialSubtotal(m.quantity, m.cost, movProd?.unitOfMeasure);
                       
                       // Identify warehouses
                       const originWh = warehouses.find(w => w.id === m.originWarehouseId)?.name;
@@ -1280,9 +1292,11 @@ export default function WarehousesAndPlantView({
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right font-mono font-bold text-slate-200">
-                            {m.quantity} Unds
+                            {m.quantity} {movProd?.unitOfMeasure || 'Unds'}
                           </td>
-                          <td className="py-3 px-4 text-right font-mono text-slate-450">{formatCOP(m.cost)}</td>
+                          <td className="py-3 px-4 text-right font-mono text-slate-450">
+                            {formatCOP(m.cost)}{movProd?.unitOfMeasure?.toLowerCase() === 'g' ? '/kg' : ''}
+                          </td>
                           <td className="py-3 px-4 text-right font-mono font-bold text-indigo-400">{formatCOP(totalMovVal)}</td>
                           <td className="py-3 px-4 text-slate-400 font-medium">{m.userId}</td>
                         </tr>
