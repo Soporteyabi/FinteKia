@@ -5,6 +5,7 @@ import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
 import { requireAuth, requireRole, AuthRequest } from "./src/middleware/auth.ts";
+import { createRateLimiter, getClientIp, sameOriginApiGuard, securityHeadersMiddleware } from "./src/middleware/rateLimit.ts";
 import { ensureRbacTables } from "./src/db/users.ts";
 import {
   adminCreateUser,
@@ -16,6 +17,7 @@ import {
   listSanitizedUsers,
   registerStandardUser,
   verifyBackupAuthorization,
+  verifyCompanySwitchAuthorization,
 } from "./src/lib/authService.ts";
 import { getErpData, saveErpData, getDbInspectorData, getDbHealthStats } from "./src/db/erp.ts";
 import { calculatePricingAndProfitability } from "./src/utils/pricingEngine.ts";
@@ -30,7 +32,36 @@ async function startServer() {
   await ensureRbacTables();
 
   const app = express();
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
+  app.use(securityHeadersMiddleware);
   app.use(express.json({ limit: "10mb" }));
+  app.use(sameOriginApiGuard);
+
+  const authRateLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 12,
+    message: "Demasiados intentos de autenticación. Intenta nuevamente en unos minutos.",
+    keyGenerator: (req) => {
+      const email = String(req.body?.email || req.body?.username || "").toLowerCase().trim();
+      return `auth:${getClientIp(req)}:${email || "anon"}`;
+    },
+  });
+
+  const sensitiveOpRateLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    maxRequests: 8,
+    message: "Demasiados intentos de autorización administrativa. Espera unos minutos.",
+    keyGenerator: (req) => `sens:${getClientIp(req)}:${(req as AuthRequest).user?.uid || "anon"}`,
+  });
+
+  const generalApiRateLimiter = createRateLimiter({
+    windowMs: 60 * 1000,
+    maxRequests: 300,
+    message: "Límite de solicitudes API excedido temporalmente.",
+  });
+
+  app.use("/api", generalApiRateLimiter);
 
   // Ultra-fast health check endpoint for Render spin-up and keep-alive pingers
   app.get(["/health", "/api/health"], (_req, res) => {
@@ -71,7 +102,7 @@ async function startServer() {
   });
 
   // Bootstrap único del Administrador inicial (bloqueado automáticamente tras reclamarse)
-  app.post("/api/auth/bootstrap-admin", async (req, res) => {
+  app.post("/api/auth/bootstrap-admin", authRateLimiter, async (req, res) => {
     try {
       const { name, email, password } = req.body || {};
       const result = await bootstrapInitialAdmin({
@@ -88,7 +119,7 @@ async function startServer() {
   });
 
   // Inicio de sesión con verificación real de contraseña (scrypt) y token HS256 firmado
-  app.post("/api/auth/login", async (req, res) => {
+  app.post("/api/auth/login", authRateLimiter, async (req, res) => {
     try {
       const emailInput = String(req.body?.email || req.body?.username || "").trim();
       const passwordInput = String(req.body?.password || "");
@@ -109,7 +140,7 @@ async function startServer() {
   });
 
   // Registro público seguro (nunca asigna rol Admin si ya existe administrador)
-  app.post("/api/auth/register", async (req, res) => {
+  app.post("/api/auth/register", authRateLimiter, async (req, res) => {
     try {
       const { name, email, password } = req.body || {};
       const result = await registerStandardUser({
@@ -127,6 +158,28 @@ async function startServer() {
       const msg = err?.message || "No se pudo registrar la cuenta.";
       const status = msg.includes("Ya existe") || msg.includes("registrado") ? 409 : 400;
       res.status(status).json({ error: msg });
+    }
+  });
+
+  // Verificación segura en servidor para cambio de empresa (elimina PIN fijo cliente)
+  app.post("/api/auth/verify-company-switch", requireAuth, sensitiveOpRateLimiter, async (req: AuthRequest, res) => {
+    try {
+      const targetCompanyId = String(req.body?.targetCompanyId || "").trim();
+      const credential = String(req.body?.adminPin || req.body?.adminPassword || "").trim();
+      const result = await verifyCompanySwitchAuthorization({
+        role: req.user!.role,
+        allowedCompanyIds: req.user!.allowedCompanyIds || [],
+        targetCompanyId,
+        credentialInput: credential,
+      });
+
+      if (!result.authorized) {
+        return res.status(403).json({ success: false, error: result.reason || "Autorización denegada." });
+      }
+      res.json({ success: true });
+    } catch (err) {
+      console.error("Verify company switch error:", err);
+      res.status(500).json({ error: "No se pudo validar el cambio de empresa." });
     }
   });
 
@@ -252,31 +305,140 @@ async function startServer() {
     };
   }
 
+  const COMPANY_SCOPED_EXTRA_KEYS = [
+    "vouchers",
+    "inventory",
+    "warehouses",
+    "assets",
+    "inventoryMovements",
+    "boms",
+    "qualityInspections",
+    "bankAccounts",
+    "budgets",
+    "payrollLogs",
+    "productionOrders",
+    "techServiceOrders",
+  ] as const;
+
+  function isRecordAllowedForCompanies(record: any, allowedSet: Set<string>): boolean {
+    if (!record || typeof record !== "object") return true;
+    if (typeof record.companyId === "string" && record.companyId.trim()) {
+      return allowedSet.has(record.companyId.trim());
+    }
+    return true;
+  }
+
+  function scopeErpDataByAllowedCompanies(data: any, user: NonNullable<AuthRequest["user"]>) {
+    if (!data || typeof data !== "object") return data;
+    if (user.role === "Admin" || !Array.isArray(user.allowedCompanyIds) || user.allowedCompanyIds.length === 0) {
+      return data;
+    }
+
+    const allowedSet = new Set(user.allowedCompanyIds);
+    const filterList = (list: any) =>
+      Array.isArray(list) ? list.filter((item) => isRecordAllowedForCompanies(item, allowedSet)) : list;
+
+    const scopedExtra =
+      data.extraState && typeof data.extraState === "object" ? { ...data.extraState } : data.extraState;
+
+    if (scopedExtra && typeof scopedExtra === "object") {
+      if (Array.isArray(scopedExtra.companies)) {
+        scopedExtra.companies = scopedExtra.companies.filter((c: any) => allowedSet.has(c?.id));
+      }
+      for (const key of COMPANY_SCOPED_EXTRA_KEYS) {
+        if (Array.isArray(scopedExtra[key])) {
+          scopedExtra[key] = filterList(scopedExtra[key]);
+        }
+      }
+    }
+
+    return {
+      ...data,
+      companies: Array.isArray(data.companies)
+        ? data.companies.filter((c: any) => allowedSet.has(c?.id))
+        : data.companies,
+      terceros: filterList(data.terceros),
+      products: filterList(data.products),
+      vouchers: filterList(data.vouchers),
+      inventory: filterList(data.inventory),
+      bankAccounts: filterList(data.bankAccounts),
+      extraState: scopedExtra,
+    };
+  }
+
   // Get ERP Data from PostgreSQL / Supabase
   app.get("/api/erp/data", requireAuth, async (req: AuthRequest, res) => {
     try {
       const data = await getErpData();
-      res.json(redactErpDataForRole(data, req.user!.role));
+      const scoped = scopeErpDataByAllowedCompanies(data, req.user!);
+      res.json(redactErpDataForRole(scoped, req.user!.role));
     } catch (error: any) {
       console.error("Failed to fetch ERP data:", error);
-      res.status(500).json({ error: error.message || "Failed to fetch ERP data" });
+      res.status(500).json({ error: "No se pudieron consultar los datos del ERP." });
     }
   });
 
-  // Sync / Save ERP Data to Cloud SQL
+  // Sync / Save ERP Data to PostgreSQL / Supabase
   app.post("/api/erp/sync", requireAuth, async (req: AuthRequest, res) => {
     try {
-      const body = req.body && typeof req.body === "object" ? req.body : {};
-      const canModifyCompanies = req.user!.role === "Admin" || req.user!.role === "Contador";
-      const sanitizedPayload = {
-        ...body,
-        companiesList: canModifyCompanies ? body.companiesList : undefined,
+      const body = req.body && typeof req.body === "object" && !Array.isArray(req.body) ? req.body : {};
+      const isAdmin = req.user!.role === "Admin";
+      const canModifyCompanies = isAdmin || req.user!.role === "Contador";
+      const hasCompanyRestriction =
+        !isAdmin && Array.isArray(req.user!.allowedCompanyIds) && req.user!.allowedCompanyIds.length > 0;
+      const allowedSet = new Set(req.user!.allowedCompanyIds || []);
+
+      let safeExtraState =
+        body.extraState && typeof body.extraState === "object" && !Array.isArray(body.extraState)
+          ? { ...body.extraState }
+          : undefined;
+
+      // Proteger lista de usuarios y datos de empresas no asignadas ante sincronizaciones parciales
+      if ((!isAdmin || hasCompanyRestriction) && safeExtraState) {
+        const currentErp = await getErpData();
+        const currentExtra =
+          currentErp.extraState && typeof currentErp.extraState === "object" ? currentErp.extraState : {};
+
+        if (!isAdmin && Array.isArray(currentExtra.users)) {
+          safeExtraState.users = currentExtra.users;
+        }
+
+        if (hasCompanyRestriction) {
+          for (const key of COMPANY_SCOPED_EXTRA_KEYS) {
+            if (Array.isArray(safeExtraState[key])) {
+              const allowedIncoming = safeExtraState[key].filter((item: any) =>
+                isRecordAllowedForCompanies(item, allowedSet)
+              );
+              const preservedForeign = Array.isArray(currentExtra[key])
+                ? currentExtra[key].filter((item: any) => !isRecordAllowedForCompanies(item, allowedSet))
+                : [];
+              safeExtraState[key] = [...preservedForeign, ...allowedIncoming];
+            }
+          }
+        }
+      }
+
+      const filterAllowedIncoming = (list: unknown) => {
+        if (!Array.isArray(list)) return undefined;
+        if (!hasCompanyRestriction) return list;
+        return list.filter((item) => isRecordAllowedForCompanies(item, allowedSet));
       };
+
+      const sanitizedPayload = {
+        companiesList: canModifyCompanies && !hasCompanyRestriction && Array.isArray(body.companiesList) ? body.companiesList : undefined,
+        tercerosList: filterAllowedIncoming(body.tercerosList),
+        productsList: filterAllowedIncoming(body.productsList),
+        vouchersList: filterAllowedIncoming(body.vouchersList),
+        inventoryList: filterAllowedIncoming(body.inventoryList),
+        bankAccountsList: filterAllowedIncoming(body.bankAccountsList),
+        extraState: safeExtraState,
+      };
+
       const result = await saveErpData(sanitizedPayload);
       res.json(result);
     } catch (error: any) {
       console.error("Failed to sync ERP data:", error);
-      res.status(500).json({ error: error.message || "Failed to save ERP data" });
+      res.status(500).json({ error: "No se pudieron guardar los datos del ERP." });
     }
   });
 
@@ -287,7 +449,7 @@ async function startServer() {
       res.json(inspectorData);
     } catch (error: any) {
       console.error("Failed to fetch database inspector data:", error);
-      res.status(500).json({ error: error.message || "Failed to inspect database" });
+      res.status(500).json({ error: "No se pudo inspeccionar la base de datos." });
     }
   });
 
@@ -313,9 +475,10 @@ async function startServer() {
       const entity = (req.query.entity as string) || "vouchers";
       const type = req.query.type as string | undefined;
       const thirdPartyId = req.query.thirdPartyId as string | undefined;
-      const searchQuery = (req.query.q as string || "").toLowerCase().trim();
+      const searchQuery = (req.query.q as string || "").toLowerCase().trim().slice(0, 120);
 
-      const erp = await getErpData();
+      const rawErp = await getErpData();
+      const erp = scopeErpDataByAllowedCompanies(rawErp, req.user!);
       let records: any[] = [];
 
       if (entity === "vouchers") {
@@ -391,14 +554,14 @@ async function startServer() {
       });
     } catch (error: any) {
       console.error("Paginated transactions query error:", error);
-      res.status(500).json({ error: error.message || "Failed to query paginated transactions" });
+      res.status(500).json({ error: "No se pudieron consultar las transacciones paginadas." });
     }
   });
 
   // Partitioned year-by-year summary for historical synchronization (>5 years)
-  app.get("/api/erp/sync/historical-partitions", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
+  app.get("/api/erp/sync/historical-partitions", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     try {
-      const erp = await getErpData();
+      const erp = scopeErpDataByAllowedCompanies(await getErpData(), req.user!);
       const allVouchers = erp.vouchers || [];
 
       // Group vouchers by year
@@ -435,19 +598,22 @@ async function startServer() {
       });
     } catch (error: any) {
       console.error("Failed to build historical partitions:", error);
-      res.status(500).json({ error: error.message || "Failed to calculate partitions" });
+      res.status(500).json({ error: "No se pudieron calcular las particiones históricas." });
     }
   });
 
   // Batch chunk ingestion for bulk import / mass synchronization
   app.post("/api/erp/transactions/batch-sync", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     try {
-      const { batchId, chunkIndex, totalChunks, records, entity = "vouchers" } = req.body;
-      if (!Array.isArray(records)) {
-        return res.status(400).json({ error: "El cuerpo de la petición debe contener un arreglo de 'records'." });
+      const { batchId, chunkIndex, totalChunks, records, entity = "vouchers" } = req.body || {};
+      if (!Array.isArray(records) || records.length > 2000) {
+        return res.status(400).json({ error: "El cuerpo debe incluir un arreglo válido de 'records' (máximo 2000 por lote)." });
+      }
+      if (!records.every((r) => r && typeof r === "object" && !Array.isArray(r) && typeof r.id === "string" && r.id.trim().length > 0)) {
+        return res.status(400).json({ error: "Cada registro del lote debe ser un objeto válido con 'id'." });
       }
 
-      console.log(`[Batch-Sync] Ingesting chunk ${chunkIndex + 1}/${totalChunks} (Batch ${batchId || "default"}): ${records.length} ${entity} records.`);
+      console.log(`[Batch-Sync] Ingesting chunk ${(Number(chunkIndex) || 0) + 1}/${Number(totalChunks) || 1} (Batch ${String(batchId || "default").slice(0, 64)}): ${records.length} ${String(entity).slice(0, 40)} records.`);
 
       // Append or merge records
       const erp = await getErpData();
@@ -464,16 +630,16 @@ async function startServer() {
 
       res.json({
         success: true,
-        batchId: batchId || `batch_${Date.now()}`,
-        chunkIndex,
-        totalChunks,
+        batchId: String(batchId || `batch_${Date.now()}`).slice(0, 64),
+        chunkIndex: Number(chunkIndex) || 0,
+        totalChunks: Number(totalChunks) || 1,
         processedCount: records.length,
         totalVouchersInStore: merged.length,
-        status: chunkIndex + 1 >= totalChunks ? "batch_completed" : "chunk_acknowledged"
+        status: (Number(chunkIndex) || 0) + 1 >= (Number(totalChunks) || 1) ? "batch_completed" : "chunk_acknowledged"
       });
     } catch (error: any) {
       console.error("Batch sync processing failed:", error);
-      res.status(500).json({ error: error.message || "Failed to process batch sync chunk" });
+      res.status(500).json({ error: "Error procesando lote de sincronización." });
     }
   });
 
@@ -598,7 +764,7 @@ async function startServer() {
   });
 
   // 4. Restore Backup from Snapshot or Payload
-  app.post("/api/backup/restore", requireAuth, requireRole(["Admin"]), async (req: AuthRequest, res) => {
+  app.post("/api/backup/restore", requireAuth, requireRole(["Admin"]), sensitiveOpRateLimiter, async (req: AuthRequest, res) => {
     try {
       const { adminPin, adminPassword, payload, filename } = req.body || {};
       const credential = String(adminPassword || adminPin || "").trim();
@@ -906,9 +1072,12 @@ async function startServer() {
   // API endpoint para cálculo de costos de producción en el Backend
   app.post("/api/manufacturing/calculate-cost", requireAuth, (req: AuthRequest, res) => {
     try {
-      const { items, productionHours, laborHourlyRate, overheadHourlyRate } = req.body;
-      if (!Array.isArray(items)) {
-        return res.status(400).json({ error: "El cuerpo de la solicitud debe incluir un array de 'items'." });
+      const { items, productionHours, laborHourlyRate, overheadHourlyRate } = req.body || {};
+      if (!Array.isArray(items) || items.length > 500) {
+        return res.status(400).json({ error: "El cuerpo de la solicitud debe incluir un array válido de 'items' (máximo 500)." });
+      }
+      if ([productionHours, laborHourlyRate, overheadHourlyRate].some((v) => v !== undefined && (!Number.isFinite(Number(v)) || Number(v) < 0))) {
+        return res.status(400).json({ error: "Las horas y tarifas deben ser valores numéricos no negativos." });
       }
 
       const calculation = calculateManufacturingBatchCosts({
@@ -924,7 +1093,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error en /api/manufacturing/calculate-cost:", err);
-      res.status(500).json({ error: err.message || "Error al calcular costos de manufactura" });
+      res.status(500).json({ error: "Error al calcular costos de manufactura." });
     }
   });
 
@@ -936,7 +1105,7 @@ async function startServer() {
         unidades_lote,
         precio_venta_comercial,
         margen_esperado_porcentaje
-      } = req.body;
+      } = req.body || {};
 
       if (costo_unitario_produccion === undefined || unidades_lote === undefined || precio_venta_comercial === undefined) {
         return res.status(400).json({
@@ -944,11 +1113,19 @@ async function startServer() {
         });
       }
 
+      const cUnit = Number(costo_unitario_produccion);
+      const uLote = Number(unidades_lote);
+      const pVenta = Number(precio_venta_comercial);
+      const margen = Number(margen_esperado_porcentaje ?? 46);
+      if (!Number.isFinite(cUnit) || cUnit < 0 || !Number.isFinite(uLote) || uLote <= 0 || !Number.isFinite(pVenta) || pVenta < 0 || !Number.isFinite(margen)) {
+        return res.status(400).json({ error: "Los parámetros de precios deben ser valores numéricos válidos." });
+      }
+
       const result = calculatePricingAndProfitability({
-        costo_unitario_produccion: Number(costo_unitario_produccion),
-        unidades_lote: Number(unidades_lote),
-        precio_venta_comercial: Number(precio_venta_comercial),
-        margen_esperado_porcentaje: Number(margen_esperado_porcentaje ?? 46)
+        costo_unitario_produccion: cUnit,
+        unidades_lote: uLote,
+        precio_venta_comercial: pVenta,
+        margen_esperado_porcentaje: margen
       });
 
       res.json({
@@ -957,7 +1134,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error en /api/pricing/calculate:", err);
-      res.status(500).json({ error: err.message || "Error al calcular fijación de precios y utilidades" });
+      res.status(500).json({ error: "Error al calcular fijación de precios y utilidades." });
     }
   });
 
@@ -970,7 +1147,7 @@ async function startServer() {
         pureza_koh,
         superfat_porcentaje,
         categoria_producto
-      } = req.body;
+      } = req.body || {};
 
       if (cantidad_aceite_g === undefined || indice_sap === undefined) {
         return res.status(400).json({
@@ -978,9 +1155,15 @@ async function startServer() {
         });
       }
 
+      const aceiteG = Number(cantidad_aceite_g);
+      const sap = Number(indice_sap);
+      if (!Number.isFinite(aceiteG) || aceiteG < 0 || !Number.isFinite(sap) || sap < 0) {
+        return res.status(400).json({ error: "cantidad_aceite_g e indice_sap deben ser números válidos no negativos." });
+      }
+
       const result = calculateKohComercial({
-        cantidad_aceite_g: Number(cantidad_aceite_g),
-        indice_sap: Number(indice_sap),
+        cantidad_aceite_g: aceiteG,
+        indice_sap: sap,
         pureza_koh: pureza_koh !== undefined ? Number(pureza_koh) : 0.90,
         superfat_porcentaje: superfat_porcentaje !== undefined ? Number(superfat_porcentaje) : undefined,
         categoria_producto
@@ -992,7 +1175,7 @@ async function startServer() {
       });
     } catch (err: any) {
       console.error("Error en /api/formulation/calculate-koh:", err);
-      res.status(500).json({ error: err.message || "Error al calcular formulación de KOH" });
+      res.status(500).json({ error: "Error al calcular formulación de KOH." });
     }
   });
 

@@ -64,6 +64,12 @@ function getSessionSecret(): string {
   return configured && configured.length >= 16 ? configured : EPHEMERAL_SESSION_SECRET;
 }
 
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function isValidEmail(email: string): boolean {
+  return email.length > 0 && email.length <= 180 && EMAIL_REGEX.test(email);
+}
+
 export function isValidErpRole(value: unknown): value is ErpRole {
   return typeof value === 'string' && (VALID_ERP_ROLES as readonly string[]).includes(value);
 }
@@ -217,14 +223,14 @@ export async function bootstrapInitialAdmin(params: {
   const name = params.name.trim();
   const password = params.password;
 
-  if (!email || !email.includes('@')) {
+  if (!isValidEmail(email)) {
     throw new Error('Ingrese un correo electrónico válido.');
   }
-  if (!name || name.length < 2) {
-    throw new Error('Ingrese el nombre completo del administrador.');
+  if (!name || name.length < 2 || name.length > 120) {
+    throw new Error('Ingrese un nombre de administrador válido (2 a 120 caracteres).');
   }
-  if (!password || password.length < 8) {
-    throw new Error('La contraseña debe tener al menos 8 caracteres.');
+  if (!password || password.length < 8 || password.length > 256) {
+    throw new Error('La contraseña debe tener entre 8 y 256 caracteres.');
   }
 
   const status = await getAuthBootstrapStatus();
@@ -375,6 +381,69 @@ export async function verifyBackupAuthorization(
   return false;
 }
 
+export async function verifyCompanySwitchAuthorization(params: {
+  role: ErpRole;
+  allowedCompanyIds: string[];
+  targetCompanyId: string;
+  credentialInput?: string;
+}): Promise<{ authorized: boolean; reason?: string }> {
+  const { role, allowedCompanyIds, targetCompanyId, credentialInput } = params;
+  if (!targetCompanyId || targetCompanyId.length > 120) {
+    return { authorized: false, reason: 'Identificador de empresa destino inválido.' };
+  }
+
+  if (allowedCompanyIds.length > 0 && !allowedCompanyIds.includes(targetCompanyId) && role !== 'Admin') {
+    return {
+      authorized: false,
+      reason: 'Acceso denegado: no tienes permisos asignados para esta empresa.',
+    };
+  }
+
+  if (role === 'Admin' || allowedCompanyIds.includes(targetCompanyId)) {
+    return { authorized: true };
+  }
+
+  const secret = (credentialInput || '').trim();
+  if (!secret) {
+    return {
+      authorized: false,
+      reason: 'Ingresa la clave o PIN de autorización de Administrador configurada en el servidor.',
+    };
+  }
+
+  const configuredPin = process.env.BACKUP_ADMIN_PIN?.trim() || '';
+  if (configuredPin.length >= 4) {
+    const a = Buffer.from(secret, 'utf8');
+    const b = Buffer.from(configuredPin, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { authorized: true };
+    }
+  }
+
+  const envAdminPass = getConfiguredEnvAdminPassword();
+  if (envAdminPass) {
+    const a = Buffer.from(secret, 'utf8');
+    const b = Buffer.from(envAdminPass, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { authorized: true };
+    }
+  }
+
+  const creds = await loadCredentialsMap();
+  for (const record of Object.values(creds)) {
+    if (record.role === 'Admin' && record.active !== false && record.passwordHash) {
+      if (verifyPassword(secret, record.passwordHash)) {
+        return { authorized: true };
+      }
+    }
+  }
+
+  return {
+    authorized: false,
+    reason: 'Autorización inválida. Verifica la clave o PIN de Administrador.',
+  };
+}
+
 export async function registerStandardUser(params: {
   name: string;
   email: string;
@@ -388,14 +457,14 @@ export async function registerStandardUser(params: {
   const name = params.name.trim();
   const password = params.password;
 
-  if (!name || name.length < 2) {
-    throw new Error('El nombre es obligatorio.');
+  if (!name || name.length < 2 || name.length > 120) {
+    throw new Error('El nombre debe tener entre 2 y 120 caracteres.');
   }
-  if (!email || !email.includes('@')) {
+  if (!isValidEmail(email)) {
     throw new Error('Ingrese un correo electrónico válido.');
   }
-  if (!password || password.length < 8) {
-    throw new Error('La contraseña debe tener al menos 8 caracteres.');
+  if (!password || password.length < 8 || password.length > 256) {
+    throw new Error('La contraseña debe tener entre 8 y 256 caracteres.');
   }
 
   const creds = await loadCredentialsMap();
@@ -527,14 +596,14 @@ export async function adminCreateUser(params: {
   const email = (params.email || '').toLowerCase().trim();
   const password = params.password || '';
 
-  if (!name || name.length < 2) {
-    throw new Error('El nombre completo es obligatorio.');
+  if (!name || name.length < 2 || name.length > 120) {
+    throw new Error('El nombre completo debe tener entre 2 y 120 caracteres.');
   }
-  if (!email || !email.includes('@')) {
+  if (!isValidEmail(email)) {
     throw new Error('Ingrese un correo electrónico válido.');
   }
-  if (!password || password.length < 8) {
-    throw new Error('La contraseña inicial debe tener al menos 8 caracteres.');
+  if (!password || password.length < 8 || password.length > 256) {
+    throw new Error('La contraseña inicial debe tener entre 8 y 256 caracteres.');
   }
   if (!isValidErpRole(params.role)) {
     throw new Error('Rol RBAC inválido. Permitidos: Admin, Contador, Vendedor, Operario.');
@@ -614,8 +683,8 @@ export async function adminUpdateUser(
   if (patch.role !== undefined && !isValidErpRole(patch.role)) {
     throw new Error('Rol RBAC inválido.');
   }
-  if (patch.password !== undefined && patch.password.length > 0 && patch.password.length < 8) {
-    throw new Error('La nueva contraseña debe tener al menos 8 caracteres.');
+  if (patch.password !== undefined && patch.password.length > 0 && (patch.password.length < 8 || patch.password.length > 256)) {
+    throw new Error('La nueva contraseña debe tener entre 8 y 256 caracteres.');
   }
 
   const nextRole = patch.role !== undefined ? (patch.role as ErpRole) : normalizeErpRole(existing.role);
@@ -636,7 +705,7 @@ export async function adminUpdateUser(
   }
 
   const nextEmail = patch.email !== undefined ? patch.email.toLowerCase().trim() : existing.email.toLowerCase().trim();
-  if (!nextEmail || !nextEmail.includes('@')) {
+  if (!isValidEmail(nextEmail)) {
     throw new Error('Correo electrónico inválido.');
   }
 
@@ -647,8 +716,8 @@ export async function adminUpdateUser(
     }
   }
 
-  const nextName = patch.name !== undefined ? patch.name.trim() : (existing.name || nextEmail.split('@')[0]);
-  const nextCargo = patch.cargo !== undefined ? patch.cargo.trim() : (existing.cargo || 'Usuario ERP');
+  const nextName = (patch.name !== undefined ? patch.name.trim() : (existing.name || nextEmail.split('@')[0])).slice(0, 120);
+  const nextCargo = (patch.cargo !== undefined ? patch.cargo.trim() : (existing.cargo || 'Usuario ERP')).slice(0, 120);
 
   const updatedDb = await updateUserByUid(targetUid, {
     name: nextName,

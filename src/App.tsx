@@ -72,8 +72,12 @@ export default function App() {
           if (data && data.companies && data.companies.length > 0) {
             setState(prev => {
               const extra = data.extraState || {};
+              const nextCompanyId = data.companies.some((c: any) => c.id === prev.currentCompanyId)
+                ? prev.currentCompanyId
+                : data.companies[0].id;
               return {
                 ...prev,
+                currentCompanyId: nextCompanyId,
                 companies: data.companies,
                 terceros: data.terceros?.length ? data.terceros : prev.terceros,
                 products: data.products?.length ? data.products : prev.products,
@@ -254,9 +258,11 @@ export default function App() {
       return;
     }
     
-    // Check user profile restrictions if any
-    const profile = state.users?.find(u => u.email === state.currentUser.email);
-    if (profile?.allowedCompanyIds && profile.allowedCompanyIds.length > 0 && !profile.allowedCompanyIds.includes(target.id) && state.currentUser.role !== 'Admin') {
+    const effectiveAllowedIds = erpUser?.allowedCompanyIds?.length
+      ? erpUser.allowedCompanyIds
+      : (state.users?.find(u => u.email === state.currentUser.email)?.allowedCompanyIds || []);
+
+    if (effectiveAllowedIds.length > 0 && !effectiveAllowedIds.includes(target.id) && state.currentUser.role !== 'Admin') {
       toast.error(`Acceso restringido: No tienes permisos asignados para acceder a "${target.name}". Contacta al Administrador.`, 'Permiso Denegado');
       return;
     }
@@ -268,13 +274,34 @@ export default function App() {
     setShowCompanyDropdown(false);
   };
 
-  const handleConfirmSwitchCompany = () => {
+  const handleConfirmSwitchCompany = async () => {
     if (!pendingTargetCompany) return;
-    
-    // Non-admin roles require admin PIN (default: 1234)
-    if (state.currentUser.role !== 'Admin') {
-      if (switchAdminPin.trim() !== '1234') {
-        setSwitchPinError('PIN de Administrador incorrecto (PIN predeterminado: 1234).');
+
+    const assignedCompanies = erpUser?.allowedCompanyIds || [];
+    const needsServerAuth =
+      state.currentUser.role !== 'Admin' && !assignedCompanies.includes(pendingTargetCompany.id);
+
+    if (needsServerAuth) {
+      if (!switchAdminPin.trim()) {
+        setSwitchPinError('Ingresa la contraseña de Administrador o PIN de respaldo configurado.');
+        return;
+      }
+      try {
+        const res = await apiFetch('/api/auth/verify-company-switch', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            targetCompanyId: pendingTargetCompany.id,
+            adminPin: switchAdminPin.trim(),
+          }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success) {
+          setSwitchPinError(data.error || 'Autorización denegada por el servidor.');
+          return;
+        }
+      } catch {
+        setSwitchPinError('Error de conexión validando autorización con el servidor.');
         return;
       }
     }
@@ -2846,26 +2873,26 @@ export default function App() {
               </p>
 
               {/* Role authorization check */}
-              {state.currentUser.role !== 'Admin' && (
+              {state.currentUser.role !== 'Admin' && !(erpUser?.allowedCompanyIds || []).includes(pendingTargetCompany.id) && (
                 <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/40 space-y-2">
                   <div className="flex items-center gap-1.5 text-rose-700 dark:text-rose-400 font-bold text-xs">
                     <i className="ri-lock-2-line"></i>
                     <span>Autorización de Administrador Requerida</span>
                   </div>
                   <p className="text-[10px] text-slate-600 dark:text-slate-300 leading-snug">
-                    Su perfil actual es <strong>{state.currentUser.role}</strong>. Para alternar entre empresas debe ingresar el PIN de autorización de Administrador.
+                    Su perfil actual es <strong>{state.currentUser.role}</strong>. Para alternar entre empresas debe ingresar la contraseña de Administrador o PIN de autorización configurado en el servidor.
                   </p>
                   <div>
                     <input
                       type="password"
-                      maxLength={6}
+                      maxLength={64}
                       value={switchAdminPin}
                       onChange={(e) => {
                         setSwitchAdminPin(e.target.value);
                         setSwitchPinError('');
                       }}
-                      placeholder="Ingrese PIN (Predeterminado: 1234)"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-center font-mono font-bold text-sm tracking-widest text-slate-900 dark:text-white outline-none focus:border-blue-500"
+                      placeholder="Contraseña de Administrador o PIN"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-lg p-2 text-center font-mono font-bold text-sm tracking-wider text-slate-900 dark:text-white outline-none focus:border-blue-500"
                     />
                     {switchPinError && (
                       <p className="text-[10px] text-rose-600 dark:text-rose-400 font-bold mt-1 text-center">
