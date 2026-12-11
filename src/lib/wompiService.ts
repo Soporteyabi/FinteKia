@@ -1,11 +1,10 @@
 import { WompiConfig } from '../types';
+import { apiFetch } from '../utils/apiClient';
 
 export const WOMPI_SANDBOX_DEFAULTS: WompiConfig = {
   enabled: true,
   environment: 'sandbox',
-  publicKey: 'pub_test_Q5yDA9xoKdePzhSGeVe9HAez7HgGObCi',
-  privateKey: 'prv_test_54938a1b029384726182948291038294',
-  integritySecret: 'test_integrity_4XG9Nsm2j1Qz8hP54gH6xL7zK1a',
+  publicKey: ((import.meta as any).env?.VITE_WOMPI_PUBLIC_KEY as string) || '',
   eventsUrl: '/api/wompi/webhook',
   acceptedPaymentMethods: ['CARD', 'NEQUI', 'BANCOLOMBIA_TRANSFER', 'PSE'],
   autoCreateReceipt: true,
@@ -58,28 +57,34 @@ export const WOMPI_TEST_CARDS: WompiTestCard[] = [
 ];
 
 /**
- * Genera la firma de integridad SHA-256 requerida por Wompi
- * Cadena: {referencia}{monto_en_centavos}{moneda}{secreto_integridad}
+ * Solicita la firma de integridad SHA-256 calculada exclusivamente en el servidor
+ * para nunca exponer WOMPI_INTEGRITY_SECRET en el navegador.
  */
 export async function generateWompiIntegritySignature(
   reference: string,
   amountInCents: number,
   currency: string = 'COP',
-  integritySecret?: string
+  companyId?: string
 ): Promise<string> {
-  const secret = integritySecret || WOMPI_SANDBOX_DEFAULTS.integritySecret || '';
-  const message = `${reference}${amountInCents}${currency}${secret}`;
-  
-  // Utilizar Web Crypto API nativa del navegador
   try {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(message);
-    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-    const hashArray = Array.from(new Uint8Array(hashBuffer));
-    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+    const res = await apiFetch('/api/wompi/signature', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        reference,
+        amountInCents,
+        currency,
+        companyId,
+      }),
+    });
+    if (!res.ok) {
+      return '';
+    }
+    const data = await res.json();
+    return typeof data.signature === 'string' ? data.signature : '';
   } catch (err) {
-    console.error('Error calculando firma SHA-256 Wompi:', err);
-    return 'sig_' + Math.random().toString(36).substring(2);
+    console.error('Error solicitando firma SHA-256 Wompi al servidor:', err);
+    return '';
   }
 }
 
@@ -94,6 +99,7 @@ export function buildWompiCheckoutUrl(
   redirectUrl?: string
 ): string {
   const publicKey = config.publicKey || WOMPI_SANDBOX_DEFAULTS.publicKey;
+  if (!publicKey) return '';
   const amountInCents = Math.round(amountInCOP * 100);
   const baseUrl = 'https://checkout.wompi.co/p/';
 
@@ -102,8 +108,11 @@ export function buildWompiCheckoutUrl(
     'currency': 'COP',
     'amount-in-cents': String(amountInCents),
     'reference': reference,
-    'signature:integrity': signature
   });
+
+  if (signature) {
+    params.set('signature:integrity', signature);
+  }
 
   if (redirectUrl) {
     params.set('redirect-url', redirectUrl);

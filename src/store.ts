@@ -36,19 +36,19 @@ export const INITIAL_COMPANIES: Company[] = [
       providerType: 'tercero_proveedor',
       providerName: 'Alanube',
       providerNit: '901.464.305-6',
-      clientId: 'ala_cli_live_98a72b4c8102',
-      clientSecret: 'ala_sec_f9823be800e2194ad9b3c4f',
+      clientId: '',
+      clientSecret: '',
       apiEndpoint: 'https://api.alanube.co/dian/v1/invoices',
-      apiToken: 'ala_live_sec_98f7e2a4d3_auth_key',
+      apiToken: '',
       environment: 'produccion',
       prefix: 'FE',
       resolutionNumber: '187640000099',
       resolutionDate: '2026-01-15',
       authorizedRangeFrom: 101,
       authorizedRangeTo: 10000,
-      technicalKey: 'ala8eac822301a1d2e1f4b',
+      technicalKey: '',
       softwareId: '6b2d189f-299f-4318-8f81-591741ac4e82',
-      pin: '75421',
+      pin: '',
       testSetId: '',
       autoSendEmail: true,
       lastTestStatus: 'success',
@@ -125,7 +125,7 @@ export const INITIAL_COMPANIES: Company[] = [
       providerName: 'Factus',
       providerNit: '901.324.558-1',
       apiEndpoint: 'https://api.factus.com.co/v1/bills',
-      apiToken: 'fk_live_9a87d6e5c4b3a2_token_auth',
+      apiToken: '',
       testSetId: 'f7c81a2e-4b3d-4950-8912-78d1e2a3b4c5',
       environment: 'produccion',
       prefix: 'FE',
@@ -848,19 +848,19 @@ export const getInitialState = (): AppState => {
                 providerType: 'tercero_proveedor',
                 providerName: 'Alanube',
                 providerNit: '901.464.305-6',
-                clientId: 'ala_cli_live_98a72b4c8102',
-                clientSecret: 'ala_sec_f9823be800e2194ad9b3c4f',
+                clientId: '',
+                clientSecret: '',
                 apiEndpoint: 'https://api.alanube.co/dian/v1/invoices',
-                apiToken: 'ala_live_sec_98f7e2a4d3_auth_key',
+                apiToken: '',
                 environment: 'produccion',
                 prefix: 'FE',
                 resolutionNumber: '187640000099',
                 resolutionDate: '2026-01-15',
                 authorizedRangeFrom: 101,
                 authorizedRangeTo: 10000,
-                technicalKey: 'ala8eac822301a1d2e1f4b',
+                technicalKey: '',
                 softwareId: '6b2d189f-299f-4318-8f81-591741ac4e82',
-                pin: '75421',
+                pin: '',
                 autoSendEmail: true,
                 lastTestStatus: 'success',
                 lastTestTimestamp: '2026-03-28T14:32:00Z',
@@ -868,10 +868,7 @@ export const getInitialState = (): AppState => {
               };
             } else {
               if (co.billingConfig.providerName === 'Alanube') {
-                if (!co.billingConfig.clientId) co.billingConfig.clientId = 'ala_cli_live_98a72b4c8102';
-                if (!co.billingConfig.clientSecret) co.billingConfig.clientSecret = 'ala_sec_f9823be800e2194ad9b3c4f';
                 if (!co.billingConfig.softwareId) co.billingConfig.softwareId = '6b2d189f-299f-4318-8f81-591741ac4e82';
-                if (!co.billingConfig.pin) co.billingConfig.pin = '75421';
                 if (!co.billingConfig.lastTestStatus) co.billingConfig.lastTestStatus = 'success';
               }
             }

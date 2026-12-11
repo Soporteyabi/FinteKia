@@ -44,19 +44,19 @@ export default function AlanubeConfigView({
     providerType: 'tercero_proveedor',
     providerName: 'Alanube',
     providerNit: '901.464.305-6',
-    clientId: 'ala_cli_live_98a72b4c8102',
-    clientSecret: 'ala_sec_f9823be800e2194ad9b3c4f',
+    clientId: '',
+    clientSecret: '',
     apiEndpoint: 'https://api.alanube.co/dian/v1/invoices',
-    apiToken: 'ala_live_sec_98f7e2a4d3_auth_key',
+    apiToken: '',
     environment: 'produccion',
     prefix: 'FE',
     resolutionNumber: '187640000099',
     resolutionDate: '2026-01-15',
     authorizedRangeFrom: 101,
     authorizedRangeTo: 10000,
-    technicalKey: 'ala8eac822301a1d2e1f4b',
+    technicalKey: '',
     softwareId: '6b2d189f-299f-4318-8f81-591741ac4e82',
-    pin: '75421',
+    pin: '',
     autoSendEmail: true,
     lastTestStatus: 'success',
     lastTestTimestamp: '2026-03-28T14:32:00Z',
@@ -64,9 +64,9 @@ export default function AlanubeConfigView({
   };
 
   // Form states
-  const [clientId, setClientId] = useState(currentConfig.clientId || 'ala_cli_live_98a72b4c8102');
-  const [clientSecret, setClientSecret] = useState(currentConfig.clientSecret || 'ala_sec_f9823be800e2194ad9b3c4f');
-  const [apiToken, setApiToken] = useState(currentConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+  const [clientId, setClientId] = useState(currentConfig.clientId || '');
+  const [clientSecret, setClientSecret] = useState(currentConfig.clientSecret || '');
+  const [apiToken, setApiToken] = useState(currentConfig.apiToken || '');
   const [apiEndpoint, setApiEndpoint] = useState(currentConfig.apiEndpoint || 'https://api.alanube.co/dian/v1/invoices');
   const [environment, setEnvironment] = useState<'pruebas' | 'produccion'>(currentConfig.environment || 'produccion');
   const [prefix, setPrefix] = useState(currentConfig.prefix || 'FE');
@@ -74,9 +74,9 @@ export default function AlanubeConfigView({
   const [resolutionDate, setResolutionDate] = useState(currentConfig.resolutionDate || '2026-01-15');
   const [rangeFrom, setRangeFrom] = useState(currentConfig.authorizedRangeFrom ?? 101);
   const [rangeTo, setRangeTo] = useState(currentConfig.authorizedRangeTo ?? 10000);
-  const [technicalKey, setTechnicalKey] = useState(currentConfig.technicalKey || 'ala8eac822301a1d2e1f4b');
+  const [technicalKey, setTechnicalKey] = useState(currentConfig.technicalKey || '');
   const [softwareId, setSoftwareId] = useState(currentConfig.softwareId || '6b2d189f-299f-4318-8f81-591741ac4e82');
-  const [pin, setPin] = useState(currentConfig.pin || '75421');
+  const [pin, setPin] = useState(currentConfig.pin || '');
   const [testSetId, setTestSetId] = useState(currentConfig.testSetId || '');
   const [autoSendEmail, setAutoSendEmail] = useState(currentConfig.autoSendEmail ?? true);
 
@@ -982,7 +982,7 @@ export default function AlanubeConfigView({
                     type="text"
                     value={clientId}
                     onChange={(e) => setClientId(e.target.value)}
-                    placeholder="Ej. ala_cli_live_98a72b4c8102"
+                    placeholder="Ingresa tu Alanube Client ID"
                     className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-indigo-500 rounded-xl p-3 font-mono text-xs text-white placeholder-slate-600 outline-none transition-all shadow-inner"
                     id="alanube-client-id-input"
                   />
@@ -1085,7 +1085,7 @@ export default function AlanubeConfigView({
                   type="text"
                   value={apiToken}
                   onChange={(e) => setApiToken(e.target.value)}
-                  placeholder="Ej. ala_live_sec_98f7e2a4d3_auth_key"
+                  placeholder="Ingresa tu API Token / Bearer Token"
                   className="w-full bg-slate-950/80 border border-slate-700/80 focus:border-indigo-500 rounded-xl p-3 font-mono text-xs text-white placeholder-slate-600 outline-none transition-all shadow-inner"
                   id="alanube-api-token-input"
                 />
@@ -1298,7 +1298,7 @@ export default function AlanubeConfigView({
                       type="text"
                       value={pin}
                       onChange={(e) => setPin(e.target.value)}
-                      placeholder="75421"
+                      placeholder="PIN del software DIAN"
                       className="w-full bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-xl p-3 font-mono text-xs text-white outline-none"
                       id="dian-software-pin-input"
                     />
@@ -1643,9 +1643,9 @@ export default function AlanubeConfigView({
                 type="button"
                 onClick={() => handleCopy(`curl -X POST "${apiEndpoint}" \\
   -H "Content-Type: application/json" \\
-  -H "X-Client-Id: ${clientId}" \\
-  -H "X-Client-Secret: ${clientSecret}" \\
-  -H "Authorization: Bearer ${apiToken}" \\
+  -H "X-Client-Id: ${clientId || '<ALANUBE_CLIENT_ID>'}" \\
+  -H "X-Client-Secret: <ALANUBE_CLIENT_SECRET>" \\
+  -H "Authorization: Bearer <ALANUBE_API_TOKEN>" \\
   -d '{"number":"${prefix}-101","customer":{"identification":"900123456"}}'`, 'curl')}
                 className="text-xs text-indigo-400 hover:text-indigo-300 cursor-pointer font-bold flex items-center gap-1"
               >
@@ -1661,9 +1661,9 @@ export default function AlanubeConfigView({
             <pre className="p-4 rounded-2xl bg-slate-950 border border-slate-800 text-[11px] font-mono text-sky-300 overflow-x-auto leading-relaxed">
 {`curl -X POST "${apiEndpoint}" \\
   -H "Content-Type: application/json" \\
-  -H "X-Client-Id: ${clientId}" \\
-  -H "X-Client-Secret: ${clientSecret}" \\
-  -H "Authorization: Bearer ${apiToken}" \\
+  -H "X-Client-Id: ${clientId || '<ALANUBE_CLIENT_ID>'}" \\
+  -H "X-Client-Secret: <ALANUBE_CLIENT_SECRET>" \\
+  -H "Authorization: Bearer <ALANUBE_API_TOKEN>" \\
   -d '{
     "document_type": "INVOICE",
     "prefix": "${prefix}",

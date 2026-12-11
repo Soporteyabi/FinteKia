@@ -18,6 +18,7 @@ interface WompiCheckoutModalProps {
   clientEmail?: string;
   clientNit?: string;
   wompiConfig?: WompiConfig;
+  companyId?: string;
   onPaymentSuccess: (details: CardPaymentDetails) => void;
   theme?: string;
 }
@@ -31,6 +32,7 @@ export default function WompiCheckoutModal({
   clientEmail,
   clientNit,
   wompiConfig,
+  companyId,
   onPaymentSuccess,
   theme = 'navy_dark'
 }: WompiCheckoutModalProps) {
@@ -52,7 +54,7 @@ export default function WompiCheckoutModal({
   const reference = `FAC-${invoiceNumber.replace(/[^a-zA-Z0-9]/g, '')}-${Date.now().toString(36)}`;
   const feeInfo = calculateWompiEstimatedFee(totalAmount);
 
-  // Generate checkout URL and signature
+  // Generate checkout URL and signature via server endpoint
   useEffect(() => {
     let isMounted = true;
     async function init() {
@@ -60,7 +62,7 @@ export default function WompiCheckoutModal({
         reference,
         Math.round(totalAmount * 100),
         'COP',
-        activeConfig.integritySecret
+        companyId
       );
       if (isMounted) {
         const url = buildWompiCheckoutUrl(activeConfig, reference, totalAmount, sig);
@@ -71,7 +73,7 @@ export default function WompiCheckoutModal({
     return () => {
       isMounted = false;
     };
-  }, [reference, totalAmount, activeConfig]);
+  }, [reference, totalAmount, activeConfig, companyId]);
 
   if (!isOpen) return null;
 

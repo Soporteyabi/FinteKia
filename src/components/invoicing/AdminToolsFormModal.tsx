@@ -66,9 +66,9 @@ export default function AdminToolsFormModal({
   const [providerName, setProviderName] = useState(activeBillingConfig?.providerName || 'Alanube');
 
   // API Credentials State
-  const [clientId, setClientId] = useState(activeBillingConfig?.clientId || 'ala_cli_live_98a72b4c8102');
-  const [clientSecret, setClientSecret] = useState(activeBillingConfig?.clientSecret || 'ala_sec_f9823be800e2194ad9b3c4f');
-  const [apiToken, setApiToken] = useState(activeBillingConfig?.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+  const [clientId, setClientId] = useState(activeBillingConfig?.clientId || '');
+  const [clientSecret, setClientSecret] = useState(activeBillingConfig?.clientSecret || '');
+  const [apiToken, setApiToken] = useState(activeBillingConfig?.apiToken || '');
   const [autoSendEmail, setAutoSendEmail] = useState(activeBillingConfig?.autoSendEmail !== false);
   const [showSecret, setShowSecret] = useState(false);
 
@@ -89,9 +89,9 @@ export default function AdminToolsFormModal({
       setRangeTo(activeBillingConfig.authorizedRangeTo ?? 10000);
       setEnvironment(activeBillingConfig.environment || 'produccion');
       setProviderName(activeBillingConfig.providerName || 'Alanube');
-      setClientId(activeBillingConfig.clientId || 'ala_cli_live_98a72b4c8102');
-      setClientSecret(activeBillingConfig.clientSecret || 'ala_sec_f9823be800e2194ad9b3c4f');
-      setApiToken(activeBillingConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+      setClientId(activeBillingConfig.clientId || '');
+      setClientSecret(activeBillingConfig.clientSecret || '');
+      setApiToken(activeBillingConfig.apiToken || '');
       setAutoSendEmail(activeBillingConfig.autoSendEmail !== false);
     }
   }, [currentCompany, activeBillingConfig, isOpen]);

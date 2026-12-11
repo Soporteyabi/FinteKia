@@ -210,11 +210,53 @@ async function startServer() {
     }
   });
 
-  // Get ERP Data from Cloud SQL
-  app.get("/api/erp/data", requireAuth, async (_req: AuthRequest, res) => {
+  function sanitizeCompanySecrets(company: any) {
+    if (!company || typeof company !== "object") return company;
+    const copy = { ...company };
+    if (copy.billingConfig && typeof copy.billingConfig === "object") {
+      copy.billingConfig = {
+        ...copy.billingConfig,
+        clientSecret: undefined,
+        apiToken: undefined,
+        technicalKey: undefined,
+        pin: undefined,
+      };
+    }
+    if (copy.wompiConfig && typeof copy.wompiConfig === "object") {
+      copy.wompiConfig = {
+        ...copy.wompiConfig,
+        privateKey: undefined,
+        integritySecret: undefined,
+      };
+    }
+    return copy;
+  }
+
+  function redactErpDataForRole(data: any, role: string) {
+    if (!data || typeof data !== "object") return data;
+    if (role === "Admin" || role === "Contador") return data;
+    return {
+      ...data,
+      companies: Array.isArray(data.companies)
+        ? data.companies.map(sanitizeCompanySecrets)
+        : data.companies,
+      extraState:
+        data.extraState && typeof data.extraState === "object"
+          ? {
+              ...data.extraState,
+              ...(Array.isArray(data.extraState.companies)
+                ? { companies: data.extraState.companies.map(sanitizeCompanySecrets) }
+                : {}),
+            }
+          : data.extraState,
+    };
+  }
+
+  // Get ERP Data from PostgreSQL / Supabase
+  app.get("/api/erp/data", requireAuth, async (req: AuthRequest, res) => {
     try {
       const data = await getErpData();
-      res.json(data);
+      res.json(redactErpDataForRole(data, req.user!.role));
     } catch (error: any) {
       console.error("Failed to fetch ERP data:", error);
       res.status(500).json({ error: error.message || "Failed to fetch ERP data" });
@@ -1024,6 +1066,112 @@ ${
 `;
   }
 
+  // Estado seguro de integraciones y secretos de entorno (solo booleanos)
+  app.get("/api/integrations/status", requireAuth, requireRole(["Admin", "Contador"]), (_req: AuthRequest, res) => {
+    res.json({
+      success: true,
+      integrations: {
+        geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+        wompiPublicConfigured: Boolean(process.env.WOMPI_PUBLIC_KEY || process.env.VITE_WOMPI_PUBLIC_KEY),
+        wompiPrivateConfigured: Boolean(process.env.WOMPI_PRIVATE_KEY),
+        wompiIntegrityConfigured: Boolean(process.env.WOMPI_INTEGRITY_SECRET),
+        wompiEventsConfigured: Boolean(process.env.WOMPI_EVENTS_SECRET),
+        alanubeConfigured: Boolean(process.env.ALANUBE_API_TOKEN || (process.env.ALANUBE_CLIENT_ID && process.env.ALANUBE_CLIENT_SECRET)),
+        databaseConfigured: Boolean(process.env.DATABASE_URL),
+      },
+    });
+  });
+
+  // Generación segura de firma de integridad SHA-256 para checkout Wompi en el servidor
+  app.post("/api/wompi/signature", requireAuth, requireRole(["Admin", "Contador", "Vendedor"]), async (req: AuthRequest, res) => {
+    try {
+      const reference = String(req.body?.reference || "").trim();
+      const amountInCents = Number(req.body?.amountInCents);
+      const currency = String(req.body?.currency || "COP").trim().toUpperCase();
+      const companyId = typeof req.body?.companyId === "string" ? req.body.companyId.trim() : "";
+
+      if (!reference || reference.length > 128) {
+        return res.status(400).json({ error: "Referencia de transacción Wompi inválida." });
+      }
+      if (!Number.isFinite(amountInCents) || amountInCents <= 0) {
+        return res.status(400).json({ error: "El monto en centavos debe ser un número positivo." });
+      }
+      if (!["COP", "USD"].includes(currency)) {
+        return res.status(400).json({ error: "Moneda no soportada para firma Wompi." });
+      }
+
+      let integritySecret = String(process.env.WOMPI_INTEGRITY_SECRET || "").trim();
+      if (!integritySecret && companyId) {
+        const erp = await getErpData();
+        const extraCompanies = Array.isArray(erp.extraState?.companies) ? erp.extraState.companies : [];
+        const dbCompanies = Array.isArray(erp.companies) ? erp.companies : [];
+        const company: any =
+          extraCompanies.find((c: any) => c.id === companyId) ||
+          dbCompanies.find((c: any) => c.id === companyId);
+        integritySecret = String(company?.wompiConfig?.integritySecret || "").trim();
+      }
+
+      if (!integritySecret) {
+        return res.status(400).json({
+          error: "Secreto de integridad Wompi (WOMPI_INTEGRITY_SECRET) no configurado en el servidor.",
+        });
+      }
+
+      const payload = `${reference}${Math.round(amountInCents)}${currency}${integritySecret}`;
+      const signature = crypto.createHash("sha256").update(payload).digest("hex");
+
+      res.json({ success: true, signature });
+    } catch (error: any) {
+      console.error("Wompi signature generation error:", error);
+      res.status(500).json({ error: "No se pudo calcular la firma de integridad Wompi." });
+    }
+  });
+
+  // Receptor oficial de eventos Webhook Wompi con verificación criptográfica SHA-256 fail-closed
+  app.post("/api/wompi/webhook", (req, res) => {
+    const eventsSecret = String(process.env.WOMPI_EVENTS_SECRET || "").trim();
+    if (!eventsSecret) {
+      return res.status(503).json({ error: "WOMPI_EVENTS_SECRET no configurado en el servidor." });
+    }
+
+    const eventBody = req.body && typeof req.body === "object" ? req.body : {};
+    const properties: unknown = eventBody?.signature?.properties;
+    const timestamp = eventBody?.timestamp;
+    const providedChecksum = String(
+      req.headers["x-event-checksum"] || eventBody?.signature?.checksum || ""
+    ).trim().toLowerCase();
+
+    if (!Array.isArray(properties) || !timestamp || !providedChecksum) {
+      return res.status(401).json({ error: "Firma de evento Wompi ausente o malformada." });
+    }
+
+    const getNestedValue = (obj: any, dotPath: string): string => {
+      const parts = String(dotPath).split(".");
+      let current: any = obj;
+      for (const part of parts) {
+        if (current === null || current === undefined || typeof current !== "object") {
+          return "";
+        }
+        current = current[part];
+      }
+      return current === null || current === undefined ? "" : String(current);
+    };
+
+    const concatenated = properties.map((prop) => getNestedValue(eventBody.data, String(prop))).join("")
+      + String(timestamp)
+      + eventsSecret;
+
+    const expectedChecksum = crypto.createHash("sha256").update(concatenated).digest("hex").toLowerCase();
+    const expectedBuf = Buffer.from(expectedChecksum, "utf8");
+    const providedBuf = Buffer.from(providedChecksum, "utf8");
+
+    if (expectedBuf.length !== providedBuf.length || !crypto.timingSafeEqual(expectedBuf, providedBuf)) {
+      return res.status(401).json({ error: "Firma criptográfica de evento Wompi inválida." });
+    }
+
+    res.status(200).json({ received: true, verified: true, event: eventBody.event || "unknown" });
+  });
+
   // API endpoint for Smart AI ERP Advisory
   app.post("/api/gemini/advisor", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     const { companyName, totals, productsCount, stockList, deficitsList, payrollSummary } = req.body;
@@ -1035,14 +1183,7 @@ ${
     // If key is available, attempt real Gemini call
     if (apiKey) {
       try {
-        const client = new GoogleGenAI({
-          apiKey: apiKey,
-          httpOptions: {
-            headers: {
-              "User-Agent": "aistudio-build",
-            },
-          },
-        });
+        const client = getGeminiClient();
 
         const prompt = `
           Actúa como un Consultor Financiero Experto de Colombia para la empresa "${companyName}".

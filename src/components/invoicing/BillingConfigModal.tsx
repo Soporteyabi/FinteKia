@@ -20,7 +20,7 @@ export default function BillingConfigModal({
   const [prefix, setPrefix] = useState(activeBillingConfig.prefix || 'FE');
   const [resolutionNumber, setResolutionNumber] = useState(activeBillingConfig.resolutionNumber || '187640000099');
   const [resolutionDate, setResolutionDate] = useState(activeBillingConfig.resolutionDate || '2026-01-15');
-  const [apiToken, setApiToken] = useState(activeBillingConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+  const [apiToken, setApiToken] = useState(activeBillingConfig.apiToken || '');
   const [autoSendEmail, setAutoSendEmail] = useState(activeBillingConfig.autoSendEmail !== false);
   const [testStatus, setTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [isTesting, setIsTesting] = useState(false);
@@ -32,7 +32,7 @@ export default function BillingConfigModal({
       setPrefix(activeBillingConfig.prefix || 'FE');
       setResolutionNumber(activeBillingConfig.resolutionNumber || '187640000099');
       setResolutionDate(activeBillingConfig.resolutionDate || '2026-01-15');
-      setApiToken(activeBillingConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+      setApiToken(activeBillingConfig.apiToken || '');
       setAutoSendEmail(activeBillingConfig.autoSendEmail !== false);
       setTestStatus(null);
     }
@@ -106,11 +106,6 @@ export default function BillingConfigModal({
               onChange={(e) => {
                 const nextP = e.target.value as any;
                 setProviderName(nextP);
-                if (nextP === 'Alanube' && (!apiToken || apiToken.startsWith('fk_'))) {
-                  setApiToken('ala_live_sec_98f7e2a4d3_auth_key');
-                } else if (nextP === 'Factus' && (!apiToken || apiToken.startsWith('ala_'))) {
-                  setApiToken('fk_live_9a87d6e5c4b3a2_token_auth');
-                }
                 setTestStatus(null);
               }}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs text-white focus:outline-none focus:border-indigo-500 font-semibold"
@@ -218,7 +213,7 @@ export default function BillingConfigModal({
               value={apiToken}
               onChange={(e) => setApiToken(e.target.value)}
               className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2 px-3 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
-              placeholder="ala_live_..."
+              placeholder="Ingresa tu API Token o clave secreta"
             />
           </div>
 

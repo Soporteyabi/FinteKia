@@ -186,7 +186,7 @@ export default function InvoicingView({
     authorizedRangeFrom: 101,
     authorizedRangeTo: 10000,
     apiEndpoint: 'https://api.alanube.co/dian/v1/invoices',
-    apiToken: 'ala_live_sec_98f7e2a4d3_auth_key',
+    apiToken: '',
     autoSendEmail: true
   };
 
@@ -196,7 +196,7 @@ export default function InvoicingView({
   const [cfgPrefix, setCfgPrefix] = useState(activeBillingConfig.prefix || 'FE');
   const [cfgResolution, setCfgResolution] = useState(activeBillingConfig.resolutionNumber || '187640000099');
   const [cfgResolutionDate, setCfgResolutionDate] = useState(activeBillingConfig.resolutionDate || '2026-01-15');
-  const [cfgToken, setCfgToken] = useState(activeBillingConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+  const [cfgToken, setCfgToken] = useState(activeBillingConfig.apiToken || '');
   const [cfgAutoEmail, setCfgAutoEmail] = useState(activeBillingConfig.autoSendEmail !== false);
   const [cfgTestStatus, setCfgTestStatus] = useState<{ ok: boolean; msg: string } | null>(null);
   const [isTestingCfg, setIsTestingCfg] = useState(false);
@@ -209,7 +209,7 @@ export default function InvoicingView({
       setCfgPrefix(currentCompany.billingConfig.prefix || 'FE');
       setCfgResolution(currentCompany.billingConfig.resolutionNumber || '187640000099');
       setCfgResolutionDate(currentCompany.billingConfig.resolutionDate || '2026-01-15');
-      setCfgToken(currentCompany.billingConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+      setCfgToken(currentCompany.billingConfig.apiToken || '');
       setCfgAutoEmail(currentCompany.billingConfig.autoSendEmail !== false);
     }
   }, [currentCompany]);
@@ -2880,6 +2880,7 @@ export default function InvoicingView({
           clientEmail={clients.find(c => c.id === selectedClient)?.email}
           clientNit={clients.find(c => c.id === selectedClient)?.nit}
           wompiConfig={currentCompany?.wompiConfig}
+          companyId={currentCompany?.id}
           onPaymentSuccess={(details) => {
             setWompiConfirmedDetails(details);
             setActiveWompiPaymentLink(details.wompiPaymentLink || '');

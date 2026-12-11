@@ -66,9 +66,9 @@ export default function CompanyView({
   // Wompi & Datáfono configuration states
   const [wompiEnabled, setWompiEnabled] = useState(currentCompany.wompiConfig?.enabled ?? true);
   const [wompiEnv, setWompiEnv] = useState<'sandbox' | 'production'>(currentCompany.wompiConfig?.environment || 'sandbox');
-  const [wompiPubKey, setWompiPubKey] = useState(currentCompany.wompiConfig?.publicKey || 'pub_test_Q5yDA9xoKdePzhSGeVe9HAez7HgGObCi');
+  const [wompiPubKey, setWompiPubKey] = useState(currentCompany.wompiConfig?.publicKey || (import.meta as any).env?.VITE_WOMPI_PUBLIC_KEY || '');
   const [wompiPrivKey, setWompiPrivKey] = useState(currentCompany.wompiConfig?.privateKey || '');
-  const [wompiIntegritySecret, setWompiIntegritySecret] = useState(currentCompany.wompiConfig?.integritySecret || 'test_integrity_4XG9Nsm2j1Qz8hP54gH6xL7zK1a');
+  const [wompiIntegritySecret, setWompiIntegritySecret] = useState(currentCompany.wompiConfig?.integritySecret || '');
   const [wompiAutoReceipt, setWompiAutoReceipt] = useState(currentCompany.wompiConfig?.autoCreateReceipt ?? true);
   const [datafonoEnabled, setDatafonoEnabled] = useState(currentCompany.datafonoConfig?.enabled ?? true);
   const [datafonoProvider, setDatafonoProvider] = useState(currentCompany.datafonoConfig?.provider || 'wompi_pos');
@@ -108,9 +108,9 @@ export default function CompanyView({
   const [billingPrefix, setBillingPrefix] = useState('FE');
   const [billingResolution, setBillingResolution] = useState('187640000099');
   const [billingResolutionDate, setBillingResolutionDate] = useState('2026-01-15');
-  const [billingClientId, setBillingClientId] = useState('ala_cli_live_98a72b4c8102');
-  const [billingClientSecret, setBillingClientSecret] = useState('ala_sec_f9823be800e2194ad9b3c4f');
-  const [billingApiToken, setBillingApiToken] = useState('ala_live_sec_98f7e2a4d3_auth_key');
+  const [billingClientId, setBillingClientId] = useState('');
+  const [billingClientSecret, setBillingClientSecret] = useState('');
+  const [billingApiToken, setBillingApiToken] = useState('');
   const [billingAutoSendEmail, setBillingAutoSendEmail] = useState(true);
   const [testingConnection, setTestingConnection] = useState(false);
   const [connectionStatus, setConnectionStatus] = useState<{ ok: boolean; message: string; details?: string } | null>(null);
@@ -141,9 +141,9 @@ export default function CompanyView({
         setBillingPrefix(co.billingConfig.prefix || 'FE');
         setBillingResolution(co.billingConfig.resolutionNumber || '187640000099');
         setBillingResolutionDate(co.billingConfig.resolutionDate || '2026-01-15');
-        setBillingClientId(co.billingConfig.clientId || 'ala_cli_live_98a72b4c8102');
-        setBillingClientSecret(co.billingConfig.clientSecret || 'ala_sec_f9823be800e2194ad9b3c4f');
-        setBillingApiToken(co.billingConfig.apiToken || 'ala_live_sec_98f7e2a4d3_auth_key');
+        setBillingClientId(co.billingConfig.clientId || '');
+        setBillingClientSecret(co.billingConfig.clientSecret || '');
+        setBillingApiToken(co.billingConfig.apiToken || '');
         setBillingAutoSendEmail(co.billingConfig.autoSendEmail !== false);
       }
 
@@ -1104,11 +1104,6 @@ export default function CompanyView({
                           onChange={(e) => {
                             const p = e.target.value as any;
                             setBillingProviderName(p);
-                            if (p === 'Alanube' && (!billingApiToken || billingApiToken.startsWith('fk_'))) {
-                              setBillingApiToken('ala_live_sec_98f7e2a4d3_auth_key');
-                            } else if (p === 'Factus' && (!billingApiToken || billingApiToken.startsWith('ala_'))) {
-                              setBillingApiToken('fk_live_9a87d6e5c4b3a2_token_auth');
-                            }
                             setConnectionStatus(null);
                           }}
                           className="w-full bg-slate-50/50 dark:bg-slate-950/20 border border-slate-250 dark:border-slate-800 rounded-xl py-2 px-3 text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-800 dark:text-slate-100"
@@ -1172,7 +1167,7 @@ export default function CompanyView({
                           type="password"
                           value={billingApiToken}
                           onChange={(e) => setBillingApiToken(e.target.value)}
-                          placeholder="ala_live_..."
+                          placeholder="Ingresa tu API Token de facturación"
                           className="w-full bg-slate-50/50 dark:bg-slate-950/20 border border-slate-250 dark:border-slate-800 rounded-xl py-2 px-3 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-indigo-500 text-slate-800 dark:text-slate-100"
                         />
                       </div>
@@ -1188,7 +1183,7 @@ export default function CompanyView({
                             type="text"
                             value={billingClientId}
                             onChange={(e) => setBillingClientId(e.target.value)}
-                            placeholder="ala_cli_live_..."
+                            placeholder="Ingresa tu Client ID"
                             className="w-full bg-slate-50/50 dark:bg-slate-950/20 border border-sky-500/30 rounded-xl py-2 px-3 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-sky-500 text-slate-800 dark:text-slate-100"
                           />
                         </div>
@@ -1201,7 +1196,7 @@ export default function CompanyView({
                             type="password"
                             value={billingClientSecret}
                             onChange={(e) => setBillingClientSecret(e.target.value)}
-                            placeholder="ala_sec_..."
+                            placeholder="••••••••••••••••"
                             className="w-full bg-slate-50/50 dark:bg-slate-950/20 border border-amber-500/30 rounded-xl py-2 px-3 text-xs font-mono focus:outline-none focus:ring-1 focus:ring-amber-500 text-slate-800 dark:text-slate-100"
                           />
                         </div>
@@ -2243,12 +2238,11 @@ export default function CompanyView({
         const handleLoadSandboxCredentials = () => {
           setWompiEnabled(true);
           setWompiEnv('sandbox');
-          setWompiPubKey('pub_test_Q5yDA9xoKdePzhSGeVe9HAez7HgGObCi');
-          setWompiPrivKey('prv_test_54938a1b029384726182948291038294');
-          setWompiIntegritySecret('test_integrity_4XG9Nsm2j1Qz8hP54gH6xL7zK1a');
+          setWompiPubKey((import.meta as any).env?.VITE_WOMPI_PUBLIC_KEY || wompiPubKey || '');
+          setWompiPrivKey('');
           toast.info(
-            'Se han cargado las llaves oficiales de Sandbox de Wompi. Ya puedes realizar pruebas de cobro con tarjeta sin dinero real.',
-            'Credenciales Sandbox Cargadas'
+            'Modo Sandbox Wompi activado. Ingresa tu llave pública de pruebas y configura WOMPI_INTEGRITY_SECRET en el entorno del servidor.',
+            'Modo Sandbox Activado'
           );
         };
 
@@ -2358,14 +2352,14 @@ export default function CompanyView({
                   {/* Public Key */}
                   <div className="space-y-1.5">
                     <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Llave Pública ({wompiEnv === 'sandbox' ? 'pub_test_...' : 'pub_prod_...'})
+                      Llave Pública Wompi ({wompiEnv === 'sandbox' ? 'Sandbox' : 'Producción'})
                     </label>
                     <input
                       type="text"
-                      required
+                      required={wompiEnabled}
                       value={wompiPubKey}
                       onChange={(e) => setWompiPubKey(e.target.value)}
-                      placeholder={wompiEnv === 'sandbox' ? 'pub_test_xxxxxxxxxxxxxxxx' : 'pub_prod_xxxxxxxxxxxxxxxx'}
+                      placeholder={wompiEnv === 'sandbox' ? 'Ingresa tu llave pública Sandbox' : 'Ingresa tu llave pública Producción'}
                       className={`w-full px-3 py-2.5 rounded-xl border font-mono text-xs outline-none ${
                         isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                       }`}
@@ -2376,18 +2370,18 @@ export default function CompanyView({
                   {/* Integrity Secret */}
                   <div className="space-y-1.5">
                     <label className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">
-                      Secreto de Integridad ({wompiEnv === 'sandbox' ? 'test_integrity_...' : 'prod_integrity_...'})
+                      Secreto de Integridad ({wompiEnv === 'sandbox' ? 'Sandbox' : 'Producción'})
                     </label>
                     <input
                       type="password"
                       value={wompiIntegritySecret}
                       onChange={(e) => setWompiIntegritySecret(e.target.value)}
-                      placeholder="test_integrity_xxxxxxxxxxxxxxxx"
+                      placeholder="••••••••••••••••••••••••"
                       className={`w-full px-3 py-2.5 rounded-xl border font-mono text-xs outline-none ${
                         isDark ? 'bg-slate-950 border-slate-700 text-white' : 'bg-slate-50 border-slate-300 text-slate-900'
                       }`}
                     />
-                    <p className="text-[10px] text-slate-400">Protege cada cobro calculando la firma digital SHA-256 anti-manipulación.</p>
+                    <p className="text-[10px] text-slate-400">Recomendado: configurar WOMPI_INTEGRITY_SECRET en variables de entorno de Render.</p>
                   </div>
 
                   {/* Webhook Events URL */}

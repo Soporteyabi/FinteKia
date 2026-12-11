@@ -346,9 +346,9 @@ export default function App() {
         resolutionDate: '2026-01-15',
         authorizedRangeFrom: 1,
         authorizedRangeTo: 5000,
-        clientId: 'ala_cli_live_98a72b4c8102',
-        clientSecret: 'ala_sec_f9823be800e2194ad9b3c4f',
-        apiToken: 'ala_live_sec_98f7e2a4d3_auth_key',
+        clientId: '',
+        clientSecret: '',
+        apiToken: '',
         autoSendEmail: true
       },
       invoiceDesign: {

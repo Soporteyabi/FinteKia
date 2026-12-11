@@ -50,7 +50,7 @@ export default function CompanyParamsModal({
   const [terminalId, setTerminalId] = useState('FINTEKIA-POS-01');
   const [datafonoProvider, setDatafonoProvider] = useState('wompi_pos');
   const [wompiEnv, setWompiEnv] = useState<'sandbox' | 'production'>('sandbox');
-  const [wompiPublicKey, setWompiPublicKey] = useState('pub_test_Q5yDA9xoKdePzhSGeVe9HAez7HgGObCi');
+  const [wompiPublicKey, setWompiPublicKey] = useState((import.meta as any).env?.VITE_WOMPI_PUBLIC_KEY || '');
 
   // Sync state when company prop changes
   useEffect(() => {
@@ -97,7 +97,7 @@ export default function CompanyParamsModal({
       }
       if (company.wompiConfig) {
         setWompiEnv(company.wompiConfig.environment || 'sandbox');
-        setWompiPublicKey(company.wompiConfig.publicKey || 'pub_test_Q5yDA9xoKdePzhSGeVe9HAez7HgGObCi');
+        setWompiPublicKey(company.wompiConfig.publicKey || (import.meta as any).env?.VITE_WOMPI_PUBLIC_KEY || '');
       }
     }
   }, [company, isOpen]);
@@ -135,8 +135,8 @@ export default function CompanyParamsModal({
           providerName: 'Factus',
           providerNit: '901.324.558-1',
           apiEndpoint: 'https://api.factus.com.co/v1/bills',
-          apiToken: 'fk_live_9a87d6e5c4b3a2_token_auth',
-          testSetId: 'f7c81a2e-4b3d-4950-8912-78d1e2a3b4c5'
+          apiToken: '',
+          testSetId: ''
         }),
         prefix: prefix.trim().toUpperCase(),
         resolutionNumber: resolutionNumber.trim(),
@@ -176,7 +176,7 @@ export default function CompanyParamsModal({
         ...(company.wompiConfig || {
           enabled: true,
           privateKey: '',
-          integritySecret: 'test_integrity_4XG9Nsm2j1Qz8hP54gH6xL7zK1a',
+          integritySecret: '',
           autoCreateReceipt: true,
           acceptedPaymentMethods: ['CARD', 'NEQUI', 'BANCOLOMBIA_TRANSFER', 'PSE'] as const,
           pasarelaAccountCode: '111005',
@@ -684,7 +684,7 @@ export default function CompanyParamsModal({
                     type="text"
                     value={wompiPublicKey}
                     onChange={(e) => setWompiPublicKey(e.target.value)}
-                    placeholder="pub_test_..."
+                    placeholder="Ingresa tu Llave Pública Wompi"
                     className="w-full text-xs font-mono rounded-xl px-3 py-2.5 bg-slate-950 border border-slate-700 text-white outline-none focus:border-purple-500"
                   />
                 </div>
