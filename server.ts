@@ -4,8 +4,18 @@ import fs from "fs";
 import crypto from "crypto";
 import { fileURLToPath } from "url";
 import { GoogleGenAI } from "@google/genai";
-import { requireAuth, AuthRequest } from "./src/middleware/auth.ts";
-import { getOrCreateUser, getUsers } from "./src/db/users.ts";
+import { requireAuth, requireRole, AuthRequest } from "./src/middleware/auth.ts";
+import { ensureRbacTables } from "./src/db/users.ts";
+import {
+  adminCreateUser,
+  adminDeleteUser,
+  adminUpdateUser,
+  authenticateWithPassword,
+  bootstrapInitialAdmin,
+  getAuthBootstrapStatus,
+  listSanitizedUsers,
+  registerStandardUser,
+} from "./src/lib/authService.ts";
 import { getErpData, saveErpData, getDbInspectorData } from "./src/db/erp.ts";
 import { calculatePricingAndProfitability } from "./src/utils/pricingEngine.ts";
 import { calculateKohComercial } from "./src/utils/saponificationEngine.ts";
@@ -16,6 +26,8 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 
 async function startServer() {
+  await ensureRbacTables();
+
   const app = express();
   app.use(express.json({ limit: "10mb" }));
 
@@ -44,69 +56,156 @@ async function startServer() {
     return aiClient;
   }
 
-  // --- Cloud SQL Relational Database Endpoints ---
+  // --- PostgreSQL / Supabase Endpoints (Render) ---
 
-  // Synchronize authenticated Firebase user into Cloud SQL PostgreSQL
-  app.post("/api/auth/sync", requireAuth, async (req: AuthRequest, res) => {
+  // Estado de configuración inicial de autenticación
+  app.get("/api/auth/status", async (_req, res) => {
     try {
-      if (!req.user || !req.user.uid || !req.user.email) {
-        return res.status(400).json({ error: "Missing required user identity" });
-      }
-      const { name, role, cargo } = req.body;
-      const dbUser = await getOrCreateUser(req.user.uid, req.user.email, name, role, cargo);
-      res.json({ success: true, user: dbUser });
+      const status = await getAuthBootstrapStatus();
+      res.json(status);
     } catch (error: any) {
-      console.error("Auth sync error:", error);
-      res.status(500).json({ error: error.message || "Failed to sync user" });
+      console.error("Auth status error:", error);
+      res.status(500).json({ error: "No se pudo consultar el estado de autenticación." });
     }
   });
 
-  // Direct authentication endpoint for Render web app deployment
+  // Bootstrap único del Administrador inicial (bloqueado automáticamente tras reclamarse)
+  app.post("/api/auth/bootstrap-admin", async (req, res) => {
+    try {
+      const { name, email, password } = req.body || {};
+      const result = await bootstrapInitialAdmin({
+        name: String(name || ""),
+        email: String(email || ""),
+        password: String(password || ""),
+      });
+      res.status(201).json({ success: true, ...result });
+    } catch (error: any) {
+      const msg = error?.message || "No se pudo configurar el administrador.";
+      const status = msg.includes("ya fue configurado") ? 409 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Inicio de sesión con verificación real de contraseña (scrypt) y token HS256 firmado
   app.post("/api/auth/login", async (req, res) => {
     try {
-      const input = String(req.body.email || req.body.username || req.body.user || "").toLowerCase().trim();
-      if (!input) {
-        return res.status(400).json({ error: "Email o usuario requerido" });
+      const emailInput = String(req.body?.email || req.body?.username || "").trim();
+      const passwordInput = String(req.body?.password || "");
+      if (!emailInput || !passwordInput) {
+        return res.status(400).json({ error: "Correo electrónico y contraseña requeridos." });
       }
-      const erp = await getErpData();
-      const usersList = erp.extraState?.users || [];
-      const matched = usersList.find((u: any) => 
-        u.email.toLowerCase() === input || 
-        u.name.toLowerCase().includes(input) ||
-        (input === 'admin' && u.role === 'Admin') ||
-        (input === 'contador' && u.role === 'Contador') ||
-        (input === 'vendedor' && u.role === 'Vendedor') ||
-        (input === 'operario' && u.role === 'Operario')
-      );
 
-      const user = matched || {
-        uid: `usr-${Date.now()}`,
-        name: input.includes('@') ? input.split('@')[0] : (input.charAt(0).toUpperCase() + input.slice(1)),
-        email: input.includes('@') ? input : `${input.replace(/[^a-z0-9]/g, '')}@fintekia.co`,
-        role: "Admin",
-        cargo: "Administrador General",
-        active: true
-      };
-
+      const result = await authenticateWithPassword(emailInput, passwordInput);
       res.json({
         success: true,
-        user,
-        token: `render_session_${Buffer.from(input).toString('base64')}_${Date.now()}`
+        user: result.user,
+        token: result.token,
+        expiresAt: result.expiresAt,
       });
     } catch (err: any) {
-      console.error("Direct login error:", err);
-      res.status(500).json({ error: err.message || "Failed to log in" });
+      res.status(401).json({ error: err.message || "Credenciales inválidas." });
     }
   });
 
-  // Fetch registered users from PostgreSQL
-  app.get("/api/users", async (_req, res) => {
+  // Registro público seguro (nunca asigna rol Admin si ya existe administrador)
+  app.post("/api/auth/register", async (req, res) => {
     try {
-      const usersList = await getUsers();
+      const { name, email, password } = req.body || {};
+      const result = await registerStandardUser({
+        name: String(name || ""),
+        email: String(email || ""),
+        password: String(password || ""),
+      });
+      res.status(201).json({
+        success: true,
+        user: result.user,
+        token: result.token,
+        expiresAt: result.expiresAt,
+      });
+    } catch (err: any) {
+      const msg = err?.message || "No se pudo registrar la cuenta.";
+      const status = msg.includes("Ya existe") || msg.includes("registrado") ? 409 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  // Perfil de sesión autenticado y validado en servidor
+  app.get("/api/auth/me", requireAuth, (req: AuthRequest, res) => {
+    res.json({ success: true, user: req.user });
+  });
+
+  // --- Gestión RBAC de Usuarios en PostgreSQL / Supabase ---
+
+  app.get("/api/users", requireAuth, requireRole(["Admin", "Contador"]), async (_req, res) => {
+    try {
+      const usersList = await listSanitizedUsers();
       res.json(usersList);
     } catch (error: any) {
       console.error("Failed to fetch users:", error);
-      res.status(500).json({ error: error.message || "Failed to fetch users" });
+      res.status(500).json({ error: error.message || "No se pudieron consultar los usuarios." });
+    }
+  });
+
+  app.post("/api/users", requireAuth, requireRole(["Admin"]), async (req: AuthRequest, res) => {
+    try {
+      const { name, email, password, role, cargo, active, allowedCompanyIds } = req.body || {};
+      const created = await adminCreateUser({
+        name: String(name || ""),
+        email: String(email || ""),
+        password: String(password || ""),
+        role: String(role || "Vendedor"),
+        cargo: typeof cargo === "string" ? cargo : undefined,
+        active: typeof active === "boolean" ? active : true,
+        allowedCompanyIds: Array.isArray(allowedCompanyIds) ? allowedCompanyIds.map(String) : undefined,
+      });
+      res.status(201).json({ success: true, user: created });
+    } catch (error: any) {
+      const msg = error?.message || "No se pudo crear el usuario.";
+      const status = msg.includes("Ya existe") ? 409 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.patch("/api/users/:uid", requireAuth, requireRole(["Admin"]), async (req: AuthRequest, res) => {
+    try {
+      const targetUid = String(req.params.uid || "").trim();
+      if (!targetUid) {
+        return res.status(400).json({ error: "Identificador de usuario requerido." });
+      }
+      const { name, email, role, cargo, active, password, allowedCompanyIds } = req.body || {};
+      const updated = await adminUpdateUser(
+        targetUid,
+        {
+          ...(typeof name === "string" ? { name } : {}),
+          ...(typeof email === "string" ? { email } : {}),
+          ...(typeof role === "string" ? { role } : {}),
+          ...(typeof cargo === "string" ? { cargo } : {}),
+          ...(typeof active === "boolean" ? { active } : {}),
+          ...(typeof password === "string" && password.length > 0 ? { password } : {}),
+          ...(Array.isArray(allowedCompanyIds) ? { allowedCompanyIds: allowedCompanyIds.map(String) } : {}),
+        },
+        req.user!.uid
+      );
+      res.json({ success: true, user: updated });
+    } catch (error: any) {
+      const msg = error?.message || "No se pudo actualizar el usuario.";
+      const status = msg.includes("no encontrado") ? 404 : 400;
+      res.status(status).json({ error: msg });
+    }
+  });
+
+  app.delete("/api/users/:uid", requireAuth, requireRole(["Admin"]), async (req: AuthRequest, res) => {
+    try {
+      const targetUid = String(req.params.uid || "").trim();
+      if (!targetUid) {
+        return res.status(400).json({ error: "Identificador de usuario requerido." });
+      }
+      await adminDeleteUser(targetUid, req.user!.uid);
+      res.json({ success: true });
+    } catch (error: any) {
+      const msg = error?.message || "No se pudo eliminar el usuario.";
+      const status = msg.includes("no encontrado") ? 404 : 400;
+      res.status(status).json({ error: msg });
     }
   });
 

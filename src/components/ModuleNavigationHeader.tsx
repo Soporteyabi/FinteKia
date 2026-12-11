@@ -1,5 +1,6 @@
 import React from 'react';
 import { VIEW_METADATA_MAP, CONNECTED_MODULES_MAP } from '../utils/navigationConfig';
+import { canAccessView, getDefaultViewForRole } from '../utils/rbac';
 
 interface ModuleNavigationHeaderProps {
   activeView: string;
@@ -8,6 +9,7 @@ interface ModuleNavigationHeaderProps {
   onNavigateToView: (view: string) => void;
   activeCompanyName?: string;
   theme?: string;
+  userRole?: string;
 }
 
 export default function ModuleNavigationHeader({
@@ -16,7 +18,8 @@ export default function ModuleNavigationHeader({
   onGoBack,
   onNavigateToView,
   activeCompanyName,
-  theme = 'slate_gray'
+  theme = 'slate_gray',
+  userRole = 'Admin'
 }: ModuleNavigationHeaderProps) {
   const currentMeta = VIEW_METADATA_MAP[activeView] || {
     title: activeView.replace('_', ' ').toUpperCase(),
@@ -26,7 +29,10 @@ export default function ModuleNavigationHeader({
   };
 
   const prevMeta = previousView ? VIEW_METADATA_MAP[previousView] : null;
-  const connectedModules = CONNECTED_MODULES_MAP[activeView] || [];
+  const connectedModules = (CONNECTED_MODULES_MAP[activeView] || []).filter((conn) =>
+    canAccessView(userRole, conn.view)
+  );
+  const homeView = getDefaultViewForRole(userRole);
   const isLight = theme === 'light_gray';
 
   return (
@@ -53,10 +59,10 @@ export default function ModuleNavigationHeader({
         </button>
 
         {/* Discreet Home Icon (only if we have previous history, to jump directly to home if desired) */}
-        {previousView && (
+        {previousView && canAccessView(userRole, homeView) && (
           <button
             type="button"
-            onClick={() => onNavigateToView('dashboard')}
+            onClick={() => onNavigateToView(homeView)}
             className={`p-1.5 rounded-lg text-xs transition-colors cursor-pointer ${
               isLight ? 'text-slate-500 hover:text-slate-900 hover:bg-slate-100' : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
             }`}

@@ -34,16 +34,15 @@ import LoginView from './components/LoginView';
 import ModuleNavigationHeader from './components/ModuleNavigationHeader';
 import QuickSearchModal from './components/QuickSearchModal';
 import { VIEW_METADATA_MAP, CONNECTED_MODULES_MAP } from './utils/navigationConfig';
+import { canAccessView, getDefaultViewForRole } from './utils/rbac';
 import { isDateInLockedPeriod } from './lib/fiscalPeriodManager';
 import { calculateMaterialSubtotal } from './utils/manufacturingCost';
 
 export default function App() {
   const [state, setState] = useState<AppState>(getInitialState());
   const { 
-    user: firebaseUser, 
     erpUser, 
     isAuthenticated, 
-    signInWithGoogle, 
     signOutUser, 
     loading: authLoading 
   } = useAuth();
@@ -121,28 +120,25 @@ export default function App() {
     return () => { isMounted = false; };
   }, []);
 
-  // Update currentUser if Firebase User or ERP User logs in
+  // Sincronizar usuario autenticado desde el servidor y validar vista inicial según rol RBAC
   useEffect(() => {
     if (erpUser) {
-      setState(prev => ({
-        ...prev,
-        currentUser: {
-          name: erpUser.name,
-          role: erpUser.role,
-          email: erpUser.email
-        }
-      }));
-    } else if (firebaseUser) {
-      setState(prev => ({
-        ...prev,
-        currentUser: {
-          name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Usuario DIAN',
-          role: prev.currentUser.role || 'Admin',
-          email: firebaseUser.email || prev.currentUser.email,
-        }
-      }));
+      setState(prev => {
+        const nextView = canAccessView(erpUser.role, prev.activeView)
+          ? prev.activeView
+          : getDefaultViewForRole(erpUser.role);
+        return {
+          ...prev,
+          activeView: nextView,
+          currentUser: {
+            name: erpUser.name,
+            role: erpUser.role,
+            email: erpUser.email,
+          },
+        };
+      });
     }
-  }, [erpUser, firebaseUser]);
+  }, [erpUser]);
 
   // Company creation wizard states
   const [showCreateCompanyModal, setShowCreateCompanyModal] = useState(false);
@@ -1003,31 +999,10 @@ export default function App() {
     }));
   };
 
-  const handleAddUser = (newUser: UserProfile) => {
+  const handleSyncUsersFromServer = (syncedUsers: UserProfile[]) => {
     setState((prev) => ({
       ...prev,
-      users: [...(prev.users || []), newUser]
-    }));
-  };
-
-  const handleUpdateUser = (updatedUser: UserProfile) => {
-    setState((prev) => ({
-      ...prev,
-      users: (prev.users || []).map((u) => u.id === updatedUser.id ? updatedUser : u)
-    }));
-  };
-
-  const handleDeleteUser = (id: string) => {
-    setState((prev) => ({
-      ...prev,
-      users: (prev.users || []).filter((u) => u.id !== id)
-    }));
-  };
-
-  const handleUpdateCurrentUserFull = (fullUser: { name: string; role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario'; email: string }) => {
-    setState((prev) => ({
-      ...prev,
-      currentUser: fullUser
+      users: syncedUsers
     }));
   };
 
@@ -1407,6 +1382,13 @@ export default function App() {
   const [navHistory, setNavHistory] = useState<string[]>([]);
 
   const navigateToView = (view: string) => {
+    if (!canAccessView(state.currentUser.role, view)) {
+      toast.error(
+        `Tu rol (${state.currentUser.role}) no tiene autorización para acceder a este módulo.`,
+        'Acceso Restringido (RBAC)'
+      );
+      return;
+    }
     if (view === state.activeView) return;
     setNavHistory((prev) => {
       if (prev.length > 0 && prev[prev.length - 1] === state.activeView) {
@@ -1418,16 +1400,20 @@ export default function App() {
   };
 
   const handleGoBack = () => {
+    const defaultView = getDefaultViewForRole(state.currentUser.role);
     if (navHistory.length === 0) {
-      setState((prev) => ({ ...prev, activeView: 'dashboard' }));
+      setState((prev) => ({ ...prev, activeView: defaultView }));
       return;
     }
     const prevView = navHistory[navHistory.length - 1];
     setNavHistory((prev) => prev.slice(0, prev.length - 1));
-    setState((prev) => ({ ...prev, activeView: prevView }));
+    setState((prev) => ({
+      ...prev,
+      activeView: canAccessView(state.currentUser.role, prevView) ? prevView : defaultView,
+    }));
   };
 
-  // Authentication Gate for Render deployment
+  // Authentication Gate for Render + Supabase/PostgreSQL deployment
   if (authLoading && !erpUser) {
     return (
       <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-white space-y-4 font-sans">
@@ -1443,7 +1429,16 @@ export default function App() {
   }
 
   if (!isAuthenticated) {
-    return <LoginView onSuccessLogin={() => setState(prev => ({ ...prev, activeView: 'dashboard' }))} />;
+    return (
+      <LoginView
+        onSuccessLogin={() =>
+          setState((prev) => ({
+            ...prev,
+            activeView: getDefaultViewForRole(erpUser?.role || prev.currentUser.role),
+          }))
+        }
+      />
+    );
   }
 
   return (
@@ -1658,21 +1653,23 @@ export default function App() {
           {/* Sub-group: Utilities (Database, Theme, Notifications, Date) */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             {/* Cloud SQL / Postgres DB Status */}
-            <button
-              onClick={() => setState(prev => ({ ...prev, activeView: 'database' }))}
-              className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all active:scale-95 ${
-                isLight 
-                  ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-950' 
-                  : 'bg-slate-100 dark:bg-slate-900/80 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-              }`}
-              title="Base de datos Cloud SQL PostgreSQL (clic para ver tablas e inspector)"
-            >
-              <span className={`w-2 h-2 rounded-full shrink-0 ${isCloudSqlSyncing ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 shadow-[0_0_8px_#34d399]'}`}></span>
-              <i className="ri-database-2-line text-emerald-500 text-xs"></i>
-              <span className={`font-black text-[10.5px] hidden xl:inline ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
-                {isCloudSqlSyncing ? 'Sincronizando' : 'Postgres DB'}
-              </span>
-            </button>
+            {canAccessView(state.currentUser.role, 'database') && (
+              <button
+                onClick={() => navigateToView('database')}
+                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all active:scale-95 ${
+                  isLight 
+                    ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-950' 
+                    : 'bg-slate-100 dark:bg-slate-900/80 hover:bg-slate-200 dark:hover:bg-slate-800 border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                }`}
+                title="Base de datos PostgreSQL / Supabase (clic para ver tablas e inspector)"
+              >
+                <span className={`w-2 h-2 rounded-full shrink-0 ${isCloudSqlSyncing ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 shadow-[0_0_8px_#34d399]'}`}></span>
+                <i className="ri-database-2-line text-emerald-500 text-xs"></i>
+                <span className={`font-black text-[10.5px] hidden xl:inline ${isLight ? 'text-emerald-800' : 'text-emerald-400'}`}>
+                  {isCloudSqlSyncing ? 'Sincronizando' : 'Postgres DB'}
+                </span>
+              </button>
+            )}
 
             {/* Notification Bell */}
             <div className="relative">
@@ -1925,20 +1922,16 @@ export default function App() {
             >
               {/* User Avatar with status dot */}
               <div className="relative shrink-0">
-                {firebaseUser?.photoURL ? (
-                  <img src={firebaseUser.photoURL} alt={firebaseUser.displayName || 'User'} className="w-7 h-7 rounded-lg border border-cyan-400 shadow-sm" />
-                ) : (
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 via-indigo-600 to-sky-400 text-white font-black flex items-center justify-center text-xs shadow-sm select-none">
-                    {(erpUser?.name || firebaseUser?.displayName || state.currentUser.name || 'W')[0].toUpperCase()}
-                  </div>
-                )}
+                <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-blue-600 via-indigo-600 to-sky-400 text-white font-black flex items-center justify-center text-xs shadow-sm select-none">
+                  {(erpUser?.name || state.currentUser.name || 'W')[0].toUpperCase()}
+                </div>
                 <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 border border-slate-950"></span>
               </div>
 
               {/* Name & Role Badge (Visible on sm/md and above) */}
               <div className="hidden sm:block leading-tight pr-1">
                 <span className="font-bold text-xs text-slate-800 dark:text-white block truncate max-w-[130px] group-hover:text-blue-500 dark:group-hover:text-cyan-400 transition-colors">
-                  {erpUser?.name || firebaseUser?.displayName || state.currentUser.name}
+                  {erpUser?.name || state.currentUser.name}
                 </span>
                 <span className="text-[10px] font-semibold text-blue-600 dark:text-cyan-400">
                   {state.currentUser.role}
@@ -1957,71 +1950,53 @@ export default function App() {
                   {/* User Profile Card Header */}
                   <div className="flex items-center gap-3 pb-3 border-b border-slate-100 dark:border-slate-800/80">
                     <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 via-indigo-600 to-sky-400 text-white font-black flex items-center justify-center text-sm shadow-md shrink-0">
-                      {(erpUser?.name || firebaseUser?.displayName || state.currentUser.name || 'W')[0].toUpperCase()}
+                      {(erpUser?.name || state.currentUser.name || 'W')[0].toUpperCase()}
                     </div>
                     <div className="min-w-0 flex-1">
                       <p className="font-extrabold text-sm text-slate-900 dark:text-white truncate">
-                        {erpUser?.name || firebaseUser?.displayName || state.currentUser.name}
+                        {erpUser?.name || state.currentUser.name}
                       </p>
                       <p className="text-[11px] text-slate-400 font-mono truncate">
-                        {erpUser?.email || firebaseUser?.email || state.currentUser.email}
+                        {erpUser?.email || state.currentUser.email}
                       </p>
                       <span className="inline-block mt-1 px-2 py-0.5 rounded-full text-[9.5px] font-bold uppercase tracking-wider bg-blue-500/10 text-blue-600 dark:text-cyan-400 border border-blue-500/20">
-                        {state.currentUser.role} · Activo
+                        {state.currentUser.role} · Verificado RBAC
                       </span>
                     </div>
                   </div>
 
-                  {/* Role Selector Section */}
-                  <div className="space-y-1.5">
-                    <span className="text-[10px] uppercase font-bold text-slate-400 tracking-wider block">
-                      Cambiar Rol Activo:
-                    </span>
-                    <div className="grid grid-cols-2 gap-1.5">
-                      {(['Admin', 'Contador', 'Vendedor', 'Operario'] as const).map((r) => (
+                  {/* Quick Shortcuts (RBAC filtered) */}
+                  {(canAccessView(state.currentUser.role, 'usuarios') ||
+                    canAccessView(state.currentUser.role, 'alanube_config')) && (
+                    <div className="space-y-1 pt-1">
+                      {canAccessView(state.currentUser.role, 'usuarios') && (
                         <button
-                          key={r}
                           onClick={() => {
-                            setState(prev => ({ ...prev, currentUser: { ...prev.currentUser, role: r } }));
+                            navigateToView('usuarios');
+                            setShowUserMenu(false);
                           }}
-                          className={`px-2.5 py-1.5 rounded-xl text-left font-bold text-[11px] flex items-center justify-between transition-all cursor-pointer ${
-                            state.currentUser.role === r
-                              ? 'bg-blue-600 text-white shadow-sm'
-                              : 'bg-slate-100 dark:bg-slate-900 text-slate-600 dark:text-slate-400 hover:text-white hover:bg-slate-200 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-800'
-                          }`}
+                          className="w-full px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-medium text-xs flex items-center gap-2 cursor-pointer transition-colors"
+                          id="menu-btn-gestion-usuarios"
                         >
-                          <span>{r}</span>
-                          {state.currentUser.role === r && <i className="ri-check-line text-xs"></i>}
+                          <i className="ri-team-line text-blue-500"></i>
+                          <span>Gestión de Usuarios</span>
                         </button>
-                      ))}
+                      )}
+                      {canAccessView(state.currentUser.role, 'alanube_config') && (
+                        <button
+                          onClick={() => {
+                            navigateToView('alanube_config');
+                            setShowUserMenu(false);
+                          }}
+                          className="w-full px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-medium text-xs flex items-center gap-2 cursor-pointer transition-colors"
+                          id="menu-btn-config-alanube"
+                        >
+                          <i className="ri-cloud-line text-cyan-400"></i>
+                          <span>Configuración Alanube DIAN</span>
+                        </button>
+                      )}
                     </div>
-                  </div>
-
-                  {/* Quick Shortcuts */}
-                  <div className="space-y-1 pt-1 border-t border-slate-100 dark:border-slate-800/80">
-                    <button
-                      onClick={() => {
-                        setState(prev => ({ ...prev, activeView: 'usuarios' }));
-                        setShowUserMenu(false);
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-medium text-xs flex items-center gap-2 cursor-pointer transition-colors"
-                      id="menu-btn-gestion-usuarios"
-                    >
-                      <i className="ri-team-line text-blue-500"></i>
-                      <span>Gestión de Usuarios</span>
-                    </button>
-                    <button
-                      onClick={() => {
-                        setState(prev => ({ ...prev, activeView: 'alanube_config' }));
-                        setShowUserMenu(false);
-                      }}
-                      className="w-full px-2.5 py-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800/80 text-slate-700 dark:text-slate-300 font-medium text-xs flex items-center gap-2 cursor-pointer transition-colors"
-                      id="menu-btn-config-alanube"
-                    >
-                      <i className="ri-cloud-line text-cyan-400"></i>
-                      <span>Configuración Alanube DIAN</span>
-                    </button>
-                  </div>
+                  )}
 
                   {/* Sign Out Button */}
                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800/80">
@@ -2058,6 +2033,7 @@ export default function App() {
               onNavigateToView={navigateToView}
               activeCompanyName={activeCompany.name}
               theme={currentThemeId}
+              userRole={state.currentUser.role}
             />
           )}
           
@@ -2069,6 +2045,23 @@ export default function App() {
               updateOrderStatus={handleUpdateOrderStatus}
               onExitKiosk={() => setState(prev => ({ ...prev, kioskMode: false }))}
             />
+          ) : !canAccessView(state.currentUser.role, state.activeView) ? (
+            <div className="max-w-lg mx-auto my-12 p-8 rounded-3xl bg-slate-900/90 border border-rose-500/30 text-center space-y-4 shadow-2xl">
+              <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/15 border border-rose-500/30 text-rose-400 flex items-center justify-center text-2xl">
+                <i className="ri-shield-keyhole-line"></i>
+              </div>
+              <h3 className="text-lg font-black text-white">Acceso Restringido por Rol (RBAC)</h3>
+              <p className="text-xs text-slate-300 leading-relaxed">
+                Tu perfil actual (<strong className="text-amber-400">{state.currentUser.role}</strong>) no cuenta con permisos autorizados para abrir el módulo <code>{state.activeView}</code>.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateToView(getDefaultViewForRole(state.currentUser.role))}
+                className="px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold cursor-pointer transition-all"
+              >
+                Ir a mi vista autorizada
+              </button>
+            </div>
           ) : (
             <>
               {/* Modular Views Router: Purely isolated data per active company */}
@@ -2415,13 +2408,10 @@ export default function App() {
               {(state.activeView === 'usuarios' || state.activeView === 'users') && (
                 <UsersView
                   currentUser={state.currentUser}
-                  switchCurrentUser={(role) => setState((prev) => ({ ...prev, currentUser: { ...prev.currentUser, role } }))}
-                  onUpdateCurrentUserFull={handleUpdateCurrentUserFull}
                   theme={currentThemeId}
                   usersList={state.users || []}
-                  onAddUser={handleAddUser}
-                  onUpdateUser={handleUpdateUser}
-                  onDeleteUser={handleDeleteUser}
+                  companies={state.companies}
+                  onUsersSynced={handleSyncUsersFromServer}
                 />
               )}
 
@@ -2899,6 +2889,7 @@ export default function App() {
         inventory={state.inventory}
         onNavigateToView={navigateToView}
         theme={currentThemeId}
+        userRole={state.currentUser.role}
       />
 
     </div>

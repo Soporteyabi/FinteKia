@@ -38,10 +38,21 @@ CREATE TABLE IF NOT EXISTS public.users (
   uid TEXT UNIQUE,
   email TEXT NOT NULL,
   name TEXT,
-  role TEXT DEFAULT 'Admin',
+  role TEXT DEFAULT 'Vendedor',
   cargo TEXT,
   active BOOLEAN DEFAULT true,
   created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+);
+
+-- 3B. Tabla RBAC de Asignación Usuario <-> Empresa
+CREATE TABLE IF NOT EXISTS public.company_users (
+  id SERIAL PRIMARY KEY,
+  user_uid TEXT NOT NULL REFERENCES public.users(uid) ON DELETE CASCADE,
+  company_id TEXT NOT NULL REFERENCES public.companies(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'Vendedor',
+  active BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW(),
+  CONSTRAINT uq_company_users_uid_company UNIQUE (user_uid, company_id)
 );
 
 -- 4. Tabla de Terceros (Clientes, Proveedores, Empleados)
@@ -133,6 +144,8 @@ CREATE TABLE IF NOT EXISTS public.app_settings (
 );
 
 -- 10. Índices para Alto Rendimiento
+CREATE INDEX IF NOT EXISTS idx_company_users_uid ON public.company_users(user_uid);
+CREATE INDEX IF NOT EXISTS idx_company_users_company ON public.company_users(company_id);
 CREATE INDEX IF NOT EXISTS idx_terceros_company ON public.terceros(company_id);
 CREATE INDEX IF NOT EXISTS idx_terceros_nit ON public.terceros(nit);
 CREATE INDEX IF NOT EXISTS idx_products_company ON public.products(company_id);
@@ -185,7 +198,7 @@ ON CONFLICT (id) DO UPDATE SET
 
 -- Insertar Usuario Administrador
 INSERT INTO public.users (email, name, role, cargo, active)
-VALUES ('quinoneswash70@gmail.com', 'Washington Quiñones', 'SuperAdmin', 'Director General & Auditor', true)
+VALUES ('quinoneswash70@gmail.com', 'Washington Quiñones', 'Admin', 'Director General & Auditor', true)
 ON CONFLICT (uid) DO NOTHING;
 
 -- Insertar Productos Tecnológicos de Base

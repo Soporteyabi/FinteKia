@@ -1,15 +1,25 @@
 import { relations } from 'drizzle-orm';
 import { boolean, integer, jsonb, numeric, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core';
 
-// Users table managed with Firebase Auth UID
+// Tabla de Usuarios del Sistema ERP (Render + PostgreSQL / Supabase)
 export const users = pgTable('users', {
   id: serial('id').primaryKey(),
-  uid: text('uid').notNull().unique(), // Firebase Auth UID
+  uid: text('uid').notNull().unique(), // Identificador único de usuario ERP
   email: text('email').notNull(),
   name: text('name'),
-  role: text('role').default('Admin'),
+  role: text('role').default('Vendedor'),
   cargo: text('cargo'),
   active: boolean('active').default(true),
+  createdAt: timestamp('created_at').defaultNow(),
+});
+
+// Asignación RBAC de usuarios por empresa/organización
+export const companyUsers = pgTable('company_users', {
+  id: serial('id').primaryKey(),
+  userUid: text('user_uid').notNull().references(() => users.uid, { onDelete: 'cascade' }),
+  companyId: text('company_id').notNull().references(() => companies.id, { onDelete: 'cascade' }),
+  role: text('role').notNull().default('Vendedor'),
+  active: boolean('active').notNull().default(true),
   createdAt: timestamp('created_at').defaultNow(),
 });
 
@@ -121,11 +131,23 @@ export const appSettings = pgTable('app_settings', {
 
 // Relations
 export const companiesRelations = relations(companies, ({ many }) => ({
+  companyUsers: many(companyUsers),
   terceros: many(terceros),
   products: many(products),
   vouchers: many(vouchers),
   inventory: many(inventory),
   bankAccounts: many(bankAccounts),
+}));
+
+export const companyUsersRelations = relations(companyUsers, ({ one }) => ({
+  company: one(companies, {
+    fields: [companyUsers.companyId],
+    references: [companies.id],
+  }),
+  user: one(users, {
+    fields: [companyUsers.userUid],
+    references: [users.uid],
+  }),
 }));
 
 export const tercerosRelations = relations(terceros, ({ one }) => ({

@@ -1,91 +1,152 @@
-import React, { useState } from 'react';
-import { toast } from "../context/ToastContext";
+import React, { useState, useEffect, useCallback } from 'react';
+import { toast } from '../context/ToastContext';
 import { THEMES_MAP } from './Sidebar';
 import { ConfirmModal } from './ConfirmModal';
+import { apiFetch } from '../utils/apiClient';
+import { Company } from '../types';
 
 export interface UserProfile {
   id: string;
+  uid?: string;
   name: string;
   email: string;
   role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario';
   cargo: string;
   active: boolean;
   dateCreated: string;
+  allowedCompanyIds?: string[];
+  hasPassword?: boolean;
 }
 
 interface UsersViewProps {
   currentUser: { name: string; role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario'; email: string };
-  switchCurrentUser: (role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario') => void;
-  onUpdateCurrentUserFull?: (user: { name: string; role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario'; email: string }) => void;
   theme: 'slate_gray' | 'zinc_classic' | 'navy_dark' | 'steel_sage' | 'light_gray';
   usersList?: UserProfile[];
-  onAddUser?: (user: UserProfile) => void;
-  onUpdateUser?: (user: UserProfile) => void;
-  onDeleteUser?: (id: string) => void;
+  companies?: Company[];
+  onUsersSynced?: (users: UserProfile[]) => void;
 }
 
 export default function UsersView({
   currentUser,
-  switchCurrentUser,
-  onUpdateCurrentUserFull,
   theme,
   usersList = [],
-  onAddUser,
-  onUpdateUser,
-  onDeleteUser
+  companies = [],
+  onUsersSynced,
 }: UsersViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'Admin' | 'Contador' | 'Vendedor' | 'Operario'>('all');
-  
+  const [serverUsers, setServerUsers] = useState<UserProfile[]>(usersList);
+  const [loadingUsers, setLoadingUsers] = useState<boolean>(true);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+
   // Create / Edit User State
   const [showFormModal, setShowFormModal] = useState(false);
   const [editingUser, setEditingUser] = useState<UserProfile | null>(null);
   const [deleteConfirm, setDeleteConfirm] = useState<UserProfile | null>(null);
-  
+
   // Form Fields
   const [formName, setFormName] = useState('');
   const [formEmail, setFormEmail] = useState('');
+  const [formPassword, setFormPassword] = useState('');
   const [formRole, setFormRole] = useState<'Admin' | 'Contador' | 'Vendedor' | 'Operario'>('Contador');
   const [formCargo, setFormCargo] = useState('');
   const [formActive, setFormActive] = useState(true);
+  const [formAllowedCompanies, setFormAllowedCompanies] = useState<string[]>([]);
 
+  const isAdmin = currentUser.role === 'Admin';
   const activeTheme = THEMES_MAP[theme] || THEMES_MAP.slate_gray;
   const isDark = theme !== 'light_gray';
 
-  // Fallback initial list if database hasn't saved one
-  const fallbackUsers: UserProfile[] = [
-    { id: 'usr-1', name: 'Edgar Quiñones', email: 'quinoneswash70@gmail.com', role: 'Admin', cargo: 'Gerente General', active: true, dateCreated: '2026-01-10' },
-    { id: 'usr-2', name: 'Martha Lucia Ospina', email: 'martha.ospina@fintekia.co', role: 'Contador', cargo: 'Contadora Principal', active: true, dateCreated: '2026-02-15' },
-    { id: 'usr-3', name: 'Andrés Felipe Gómez', email: 'af.gomez@fintekia.co', role: 'Vendedor', cargo: 'Coordinador Comercial', active: true, dateCreated: '2026-03-01' },
-    { id: 'usr-4', name: 'Carlos Mario Bedoya', email: 'c.bedoya@fintekia.co', role: 'Operario', cargo: 'Jefe de Panificación', active: true, dateCreated: '2026-04-20' },
-  ];
+  const loadUsersFromServer = useCallback(async () => {
+    setLoadingUsers(true);
+    try {
+      const res = await apiFetch('/api/users');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData?.error || 'No se pudieron cargar los usuarios.');
+      }
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        const normalized: UserProfile[] = data.map((u: any) => ({
+          id: String(u.uid || u.id),
+          uid: String(u.uid || u.id),
+          name: u.name || u.email,
+          email: u.email,
+          role: u.role || 'Vendedor',
+          cargo: u.cargo || 'Usuario ERP',
+          active: u.active !== false,
+          dateCreated: u.dateCreated || (u.createdAt ? String(u.createdAt).substring(0, 10) : ''),
+          allowedCompanyIds: Array.isArray(u.allowedCompanyIds) ? u.allowedCompanyIds : [],
+          hasPassword: Boolean(u.hasPassword),
+        }));
+        setServerUsers(normalized);
+        if (onUsersSynced) onUsersSynced(normalized);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || 'Error cargando directorio de usuarios.', 'RBAC');
+    } finally {
+      setLoadingUsers(false);
+    }
+  }, [onUsersSynced]);
 
-  const actualUsers = usersList.length > 0 ? usersList : fallbackUsers;
+  useEffect(() => {
+    loadUsersFromServer();
+  }, [loadUsersFromServer]);
+
+  const actualUsers = serverUsers;
 
   const handleOpenCreateModal = () => {
+    if (!isAdmin) return;
     setEditingUser(null);
     setFormName('');
     setFormEmail('');
+    setFormPassword('');
     setFormRole('Contador');
     setFormCargo('');
     setFormActive(true);
+    setFormAllowedCompanies(companies.map((c) => c.id));
     setShowFormModal(true);
   };
 
   const handleOpenEditModal = (user: UserProfile) => {
+    if (!isAdmin) return;
     setEditingUser(user);
     setFormName(user.name);
     setFormEmail(user.email);
+    setFormPassword('');
     setFormRole(user.role);
     setFormCargo(user.cargo);
     setFormActive(user.active);
+    setFormAllowedCompanies(
+      user.allowedCompanyIds && user.allowedCompanyIds.length > 0
+        ? user.allowedCompanyIds
+        : companies.map((c) => c.id)
+    );
     setShowFormModal(true);
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const toggleCompanySelection = (companyId: string) => {
+    setFormAllowedCompanies((prev) =>
+      prev.includes(companyId) ? prev.filter((id) => id !== companyId) : [...prev, companyId]
+    );
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) {
+      toast.error('Solo un Administrador puede crear o modificar usuarios.', 'Acceso Denegado');
+      return;
+    }
     if (!formName.trim() || !formEmail.trim()) {
       toast.warning('Por favor complete el nombre y correo electrónico.', 'Campos Requeridos');
+      return;
+    }
+    if (!editingUser && formPassword.length < 8) {
+      toast.warning('La contraseña inicial debe tener al menos 8 caracteres.', 'Contraseña Requerida');
+      return;
+    }
+    if (editingUser && formPassword.length > 0 && formPassword.length < 8) {
+      toast.warning('La nueva contraseña debe tener al menos 8 caracteres.', 'Contraseña Débil');
       return;
     }
 
@@ -95,77 +156,111 @@ export default function UsersView({
       formRole === 'Vendedor' ? 'Asesor Comercial' : 'Operador de Planta'
     );
 
-    if (editingUser) {
-      const updated: UserProfile = {
-        ...editingUser,
-        name: formName.trim(),
-        email: formEmail.trim(),
-        role: formRole,
-        cargo: defaultCargo,
-        active: formActive
-      };
-      if (onUpdateUser) {
-        onUpdateUser(updated);
+    setSubmitting(true);
+    try {
+      if (editingUser) {
+        const targetUid = editingUser.uid || editingUser.id;
+        const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: formName.trim(),
+            email: formEmail.trim().toLowerCase(),
+            role: formRole,
+            cargo: defaultCargo,
+            active: formActive,
+            allowedCompanyIds: formAllowedCompanies,
+            ...(formPassword ? { password: formPassword } : {}),
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'No se pudo actualizar el usuario.');
+        }
+        toast.success('Usuario actualizado en PostgreSQL.', 'Usuario Actualizado');
       } else {
-        // Fallback alert/toast if using demo state
-        toast.success('Usuario actualizado con éxito.', 'Usuario Actualizado');
+        const res = await apiFetch('/api/users', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            name: formName.trim(),
+            email: formEmail.trim().toLowerCase(),
+            password: formPassword,
+            role: formRole,
+            cargo: defaultCargo,
+            active: formActive,
+            allowedCompanyIds: formAllowedCompanies,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error(data?.error || 'No se pudo registrar el usuario.');
+        }
+        toast.success('Usuario creado y cifrado con scrypt en PostgreSQL.', 'Usuario Registrado');
       }
-    } else {
-      const newUser: UserProfile = {
-        id: `usr-${Date.now()}`,
-        name: formName.trim(),
-        email: formEmail.trim(),
-        role: formRole,
-        cargo: defaultCargo,
-        active: formActive,
-        dateCreated: new Date().toISOString().substring(0, 10)
-      };
-      if (onAddUser) {
-        onAddUser(newUser);
-      } else {
-        toast.success('Usuario registrado con éxito.', 'Usuario Registrado');
-      }
-    }
 
-    setShowFormModal(false);
+      setShowFormModal(false);
+      await loadUsersFromServer();
+    } catch (err: any) {
+      toast.error(err?.message || 'Error guardando usuario.', 'Operación Rechazada');
+    } finally {
+      setSubmitting(false);
+    }
   };
 
-  // Quick action: switch role and logs in as selected user
-  const handleImpersonateUser = (user: UserProfile) => {
-    if (!user.active) {
-      toast.warning('Este usuario se encuentra bloqueado del sistema. Actívelo antes de iniciar sesión.', 'Acceso Restringido');
-      return;
-    }
-    
-    // Switch role and update user info in topbar/avatar
-    switchCurrentUser(user.role);
-    if (onUpdateCurrentUserFull) {
-      onUpdateCurrentUserFull({
-        name: user.name,
-        role: user.role,
-        email: user.email
-      });
-    }
-    
-    toast.success(`Sesión iniciada con éxito como: ${user.name} (${user.role})`, 'Sesión Activa');
-  };
-
-  // Toggle user state (active / inactive)
-  const handleToggleState = (user: UserProfile) => {
-    if (user.email === currentUser.email) {
+  // Toggle user state (active / inactive) in server
+  const handleToggleState = async (user: UserProfile) => {
+    if (!isAdmin) return;
+    if (user.email.toLowerCase() === currentUser.email.toLowerCase()) {
       toast.error('No puedes bloquear tu propio usuario activo del sistema.', 'Operación No Permitida');
       return;
     }
-    const updated = { ...user, active: !user.active };
-    if (onUpdateUser) {
-      onUpdateUser(updated);
+
+    try {
+      const targetUid = user.uid || user.id;
+      const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ active: !user.active }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'No se pudo actualizar el estado.');
+      }
+      toast.success(
+        `Usuario ${!user.active ? 'activado' : 'bloqueado'} correctamente.`,
+        'Estado Actualizado'
+      );
+      await loadUsersFromServer();
+    } catch (err: any) {
+      toast.error(err?.message || 'No se pudo cambiar el estado del usuario.', 'Error');
     }
   };
 
-  const filteredUsers = actualUsers.filter(usr => {
-    const matchesSearch = usr.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                          usr.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
-                          usr.cargo.toLowerCase().includes(searchQuery.toLowerCase());
+  const handleConfirmDelete = async () => {
+    if (!deleteConfirm || !isAdmin) return;
+    try {
+      const targetUid = deleteConfirm.uid || deleteConfirm.id;
+      const res = await apiFetch(`/api/users/${encodeURIComponent(targetUid)}`, {
+        method: 'DELETE',
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || 'No se pudo eliminar el usuario.');
+      }
+      toast.success(`Usuario ${deleteConfirm.name} desvinculado de la base de datos.`, 'Usuario Eliminado');
+      setDeleteConfirm(null);
+      await loadUsersFromServer();
+    } catch (err: any) {
+      toast.error(err?.message || 'Error eliminando usuario.', 'Operación Rechazada');
+    }
+  };
+
+  const filteredUsers = actualUsers.filter((usr) => {
+    const matchesSearch =
+      usr.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      usr.email.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      usr.cargo.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesRole = roleFilter === 'all' || usr.role === roleFilter;
     return matchesSearch && matchesRole;
   });
@@ -185,9 +280,9 @@ export default function UsersView({
     { module: 'Bancos y Conciliación', desc: 'Comprobantes de egreso, ingresos y saldos corporativos.', Admin: true, Contador: true, Vendedor: false, Operario: false },
     { module: 'Retenciones e Impuestos', desc: 'Reportes tributarios, retenciones en la fuente e IVA.', Admin: true, Contador: true, Vendedor: false, Operario: false },
     { module: 'Presupuestos Activos', desc: 'Seguimiento de presupuestos por cuentas de gasto.', Admin: true, Contador: true, Vendedor: false, Operario: false },
-    { module: 'Cuentas por Cobrar (Gx Cartera)', desc: 'Control de abonos de clientes.', Admin: true, Contador: true, Vendedor: false, Operario: false },
+    { module: 'Cuentas por Cobrar (CxC Cartera)', desc: 'Control de abonos de clientes.', Admin: true, Contador: true, Vendedor: false, Operario: false },
     { module: 'Nómina y Parámetros SMMLV', desc: 'Cálculos de seguridad social, quincenas y devengos de ley.', Admin: true, Contador: true, Vendedor: false, Operario: false },
-    { module: 'Gestión de Usuarios', desc: 'Creación del personal con accesos de rol independientes.', Admin: true, Contador: false, Vendedor: false, Operario: false },
+    { module: 'Gestión de Usuarios (RBAC)', desc: 'Creación del personal, contraseñas y asignación por empresa.', Admin: true, Contador: false, Vendedor: false, Operario: false },
   ];
 
   return (
@@ -199,32 +294,33 @@ export default function UsersView({
         </div>
         <div className="space-y-1.5 max-w-xl">
           <span className="bg-amber-400 text-slate-950 text-[9px] font-black tracking-widest px-2.5 py-1 rounded-full uppercase">
-            Módulo Multi-Usuario & Roles
+            Control de Acceso RBAC · PostgreSQL
           </span>
           <h2 className="font-display font-black text-2xl tracking-tight text-white uppercase sm:text-3xl">
             Gestión de Usuarios y Responsabilidades
           </h2>
           <p className="text-slate-400 text-xs leading-relaxed">
-            Configure y asigne perfiles del personal en su empresa. La seguridad de <strong className="text-indigo-400">FINTEKIA</strong> restringe automáticamente los menús, las cuentas bancarias, los libros del PUC y la facturación según la responsabilidad asignada.
+            Configure y asigne perfiles del personal en PostgreSQL / Supabase. El servidor de <strong className="text-indigo-400">FINTEKIA</strong> valida los permisos y el acceso por empresa en cada operación sin suplantación local.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={handleOpenCreateModal}
-          className="bg-indigo-600 hover:bg-slate-700 text-white font-black px-4.5 py-3 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-md border border-indigo-500 uppercase tracking-wider shrink-0 transition-all self-start md:self-center"
-        >
-          <i className="ri-user-add-line text-sm"></i> Registrar Nuevo Usuario
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={handleOpenCreateModal}
+            className="bg-indigo-600 hover:bg-indigo-500 text-white font-black px-4.5 py-3 rounded-xl text-xs flex items-center justify-center gap-2 cursor-pointer shadow-md border border-indigo-500 uppercase tracking-wider shrink-0 transition-all self-start md:self-center"
+            id="btn-create-new-user"
+          >
+            <i className="ri-user-add-line text-sm"></i> Registrar Nuevo Usuario
+          </button>
+        )}
       </div>
 
       {/* Grid: Directory & Matrix Details */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        {/* Users List & Filters (8 Cols) */}
+        {/* Users List & Filters (7 Cols) */}
         <div className="lg:col-span-7 space-y-4">
           <div className={`${activeTheme.cardStyles} p-5 space-y-4`}>
-            
             {/* Filters Row */}
             <div className="flex flex-col sm:flex-row gap-3">
               <div className="flex-1 relative">
@@ -271,20 +367,26 @@ export default function UsersView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-850">
-                  {filteredUsers.length === 0 ? (
+                  {loadingUsers ? (
+                    <tr>
+                      <td colSpan={4} className="p-8 text-center text-slate-450">
+                        Cargando directorio de usuarios desde PostgreSQL...
+                      </td>
+                    </tr>
+                  ) : filteredUsers.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="p-8 text-center text-slate-450 italic">
-                        No se encontraron usuarios activos con los criterios de búsqueda.
+                        No se encontraron usuarios registrados con los criterios de búsqueda.
                       </td>
                     </tr>
                   ) : (
                     filteredUsers.map((usr) => {
-                      const isCurrentSessionUser = usr.email === currentUser.email;
+                      const isCurrentSessionUser = usr.email.toLowerCase() === currentUser.email.toLowerCase();
                       const roleColors = {
                         Admin: 'bg-amber-500/10 text-amber-500 border-amber-500/20',
                         Contador: 'bg-emerald-500/10 text-emerald-500 border-emerald-500/20',
                         Vendedor: 'bg-blue-500/10 text-blue-500 border-blue-500/20',
-                        Operario: 'bg-indigo-500/10 text-indigo-500 border-indigo-500/20'
+                        Operario: 'bg-indigo-500/10 text-indigo-500 border-indigo-500/20',
                       };
 
                       return (
@@ -292,7 +394,7 @@ export default function UsersView({
                           <td className="p-3">
                             <div className="flex items-center gap-2.5">
                               <div className="w-8 h-8 rounded-full bg-slate-700/60 flex items-center justify-center font-bold text-white text-xs">
-                                {usr.name[0]}
+                                {(usr.name || 'U')[0].toUpperCase()}
                               </div>
                               <div>
                                 <p className="font-extrabold text-slate-850 dark:text-slate-150 inline-flex items-center gap-1">
@@ -313,13 +415,21 @@ export default function UsersView({
                                 {usr.role}
                               </span>
                               <p className="text-[10px] text-slate-500 font-medium italic">{usr.cargo}</p>
+                              {usr.allowedCompanyIds && usr.allowedCompanyIds.length > 0 && (
+                                <p className="text-[9px] text-slate-400 font-mono">
+                                  {usr.allowedCompanyIds.length} emp. asignada(s)
+                                </p>
+                              )}
                             </div>
                           </td>
                           <td className="p-3">
                             <button
                               type="button"
+                              disabled={!isAdmin || isCurrentSessionUser}
                               onClick={() => handleToggleState(usr)}
-                              className={`text-[10px] px-2.5 py-1 rounded-full font-bold cursor-pointer border transition-all ${
+                              className={`text-[10px] px-2.5 py-1 rounded-full font-bold border transition-all ${
+                                isAdmin && !isCurrentSessionUser ? 'cursor-pointer' : 'cursor-not-allowed opacity-75'
+                              } ${
                                 usr.active
                                   ? 'bg-emerald-50/60 dark:bg-emerald-950/20 text-emerald-600 dark:text-emerald-450 border-emerald-200'
                                   : 'bg-rose-50/60 dark:bg-rose-950/20 text-rose-600 dark:text-rose-450 border-rose-200'
@@ -332,39 +442,30 @@ export default function UsersView({
                           </td>
                           <td className="p-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              {/* Assume user session */}
-                              <button
-                                type="button"
-                                onClick={() => handleImpersonateUser(usr)}
-                                className={`text-[9px] font-black uppercase px-2 py-1 rounded-lg flex items-center gap-1 cursor-pointer transition-all ${
-                                  isCurrentSessionUser
-                                    ? 'bg-slate-100 dark:bg-zinc-800 text-slate-450 cursor-not-allowed opacity-50'
-                                    : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm'
-                                }`}
-                                disabled={isCurrentSessionUser}
-                                title={isCurrentSessionUser ? 'Ya estás en esta sesión' : `Iniciar sesión como ${usr.name}`}
-                              >
-                                <i className="ri-login-box-line"></i> Asumir
-                              </button>
+                              {isAdmin ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleOpenEditModal(usr)}
+                                    className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer inline-flex items-center gap-1 text-[10px] font-bold"
+                                    title="Editar rol, contraseña o empresas"
+                                  >
+                                    <i className="ri-edit-line text-xs"></i> Editar
+                                  </button>
 
-                              <button
-                                type="button"
-                                onClick={() => handleOpenEditModal(usr)}
-                                className="p-1 rounded bg-slate-100 hover:bg-slate-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-slate-600 dark:text-slate-300 transition-colors cursor-pointer"
-                                title="Editar detalles de cargo"
-                              >
-                                <i className="ri-edit-line text-xs"></i>
-                              </button>
-
-                              {!isCurrentSessionUser && onDeleteUser && (
-                                <button
-                                  type="button"
-                                  onClick={() => setDeleteConfirm(usr)}
-                                  className="p-1 rounded bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/20 dark:hover:bg-rose-950/50 text-rose-600 transition-colors cursor-pointer"
-                                  title="Eliminar usuario"
-                                >
-                                  <i className="ri-delete-bin-line text-xs"></i>
-                                </button>
+                                  {!isCurrentSessionUser && (
+                                    <button
+                                      type="button"
+                                      onClick={() => setDeleteConfirm(usr)}
+                                      className="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 dark:bg-rose-950/20 dark:hover:bg-rose-950/50 text-rose-600 transition-colors cursor-pointer"
+                                      title="Eliminar usuario"
+                                    >
+                                      <i className="ri-delete-bin-line text-xs"></i>
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-[10px] text-slate-400 font-mono">Solo lectura</span>
                               )}
                             </div>
                           </td>
@@ -376,16 +477,15 @@ export default function UsersView({
               </table>
             </div>
 
-            {/* Impersonator Help Callout */}
-            <div className="p-3.5 bg-indigo-50 dark:bg-indigo-950/20 text-indigo-800 dark:text-indigo-300 rounded-xl space-y-1 block text-[11px] leading-relaxed">
-              <p className="font-extrabold flex items-center gap-1">
-                <i className="ri-lightbulb-line text-base text-amber-500"></i> ¿Cómo funciona el simulador de responsabilidades?
+            {/* Server RBAC Enforcement Notice */}
+            <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/20 text-emerald-800 dark:text-emerald-300 rounded-xl space-y-1 block text-[11px] leading-relaxed border border-emerald-200/60 dark:border-emerald-800/40">
+              <p className="font-extrabold flex items-center gap-1.5">
+                <i className="ri-shield-check-line text-base text-emerald-500"></i> Autorización RBAC Estricta Activa
               </p>
               <p>
-                Al oprimir el botón <strong className="uppercase">Asumir</strong>, el sistema simulará inmediatamente que ingresaste con las credenciales de ese colaborador. Verás cómo cambia la interfaz, los menús y los reportes de inmediato según sus permisos de ley colombianos en tiempo real.
+                Los cambios de rol locales y la suplantación de usuarios fueron eliminados. Cada usuario debe iniciar sesión con sus propias credenciales verificadas en Render + PostgreSQL / Supabase.
               </p>
             </div>
-
           </div>
         </div>
 
@@ -397,7 +497,7 @@ export default function UsersView({
                 <i className="ri-key-2-line text-indigo-500 text-base"></i> Tabla de Responsabilidades DIAN/Nómina
               </h3>
               <p className="text-[10px] text-slate-450 leading-relaxed">
-                Asignación corporativa de vistas y alcances por perfil en el sistema. Los permisos siguen políticas estrictas para prevenir fugas de capital y fraudes contables.
+                Asignación corporativa de vistas y alcances por perfil en el sistema. Los permisos se validan tanto en la interfaz como en los endpoints del servidor.
               </p>
             </div>
 
@@ -407,8 +507,8 @@ export default function UsersView({
                 { name: 'Admin', icon: 'ri-shield-fill', color: 'text-amber-500' },
                 { name: 'Contador', icon: 'ri-line-chart-fill', color: 'text-emerald-500' },
                 { name: 'Vendedor', icon: 'ri-hand-coin-fill', color: 'text-blue-500' },
-                { name: 'Operario', icon: 'ri-settings-line', color: 'text-indigo-500' }
-              ].map(r => (
+                { name: 'Operario', icon: 'ri-settings-line', color: 'text-indigo-500' },
+              ].map((r) => (
                 <div key={r.name} className="p-2 border border-slate-100 dark:border-zinc-850 rounded-xl text-center bg-slate-50/50 dark:bg-zinc-950/20">
                   <i className={`${r.icon} ${r.color} text-sm`}></i>
                   <p className="font-mono text-[8px] font-black uppercase mt-1 text-slate-700 dark:text-slate-350">{r.name}</p>
@@ -424,37 +524,33 @@ export default function UsersView({
                     <p className="font-extrabold text-slate-800 dark:text-slate-200">{item.module}</p>
                     <p className="text-[9px] text-slate-500 leading-tight">{item.desc}</p>
                   </div>
-                  
+
                   {/* Indicators */}
                   <div className="flex gap-1.5 shrink-0">
-                    {/* Admin */}
                     <div className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-[8px] border transition-colors ${
-                      item.Admin 
-                        ? 'bg-amber-400/10 text-amber-500 border-amber-400/20' 
+                      item.Admin
+                        ? 'bg-amber-400/10 text-amber-500 border-amber-400/20'
                         : 'bg-slate-50 dark:bg-zinc-950/50 text-slate-300 dark:text-slate-700 border-transparent'
                     }`} title={`Admin: ${item.Admin ? 'Permitido' : 'Bloqueado'}`}>
                       A
                     </div>
-                    {/* Contador */}
                     <div className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-[8px] border transition-colors ${
-                      item.Contador 
-                        ? 'bg-emerald-400/10 text-emerald-500 border-emerald-400/20' 
+                      item.Contador
+                        ? 'bg-emerald-400/10 text-emerald-500 border-emerald-400/20'
                         : 'bg-slate-50 dark:bg-zinc-950/50 text-slate-300 dark:text-slate-700 border-transparent'
                     }`} title={`Contador: ${item.Contador ? 'Permitido' : 'Bloqueado'}`}>
                       C
                     </div>
-                    {/* Vendedor */}
                     <div className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-[8px] border transition-colors ${
-                      item.Vendedor 
-                        ? 'bg-blue-400/10 text-blue-500 border-blue-400/20' 
+                      item.Vendedor
+                        ? 'bg-blue-400/10 text-blue-500 border-blue-400/20'
                         : 'bg-slate-50 dark:bg-zinc-950/50 text-slate-300 dark:text-slate-700 border-transparent'
                     }`} title={`Vendedor: ${item.Vendedor ? 'Permitido' : 'Bloqueado'}`}>
                       V
                     </div>
-                    {/* Operario */}
                     <div className={`w-5 h-5 rounded-md flex items-center justify-center font-bold text-[8px] border transition-colors ${
-                      item.Operario 
-                        ? 'bg-indigo-400/10 text-indigo-500 border-indigo-400/20' 
+                      item.Operario
+                        ? 'bg-indigo-400/10 text-indigo-500 border-indigo-400/20'
                         : 'bg-slate-50 dark:bg-zinc-950/50 text-slate-300 dark:text-slate-700 border-transparent'
                     }`} title={`Operario: ${item.Operario ? 'Permitido' : 'Bloqueado'}`}>
                       O
@@ -463,28 +559,25 @@ export default function UsersView({
                 </div>
               ))}
             </div>
-
           </div>
         </div>
-
       </div>
 
       {/* FORM MODAL: REGISTER / EDIT USER */}
-      {showFormModal && (
+      {showFormModal && isAdmin && (
         <div className="fixed inset-0 z-[120] bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white text-slate-800 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl flex flex-col">
-            
-            <div className="p-5 border-b flex justify-between items-center bg-slate-50">
+          <div className="bg-white text-slate-800 w-full max-w-md rounded-2xl overflow-hidden shadow-2xl flex flex-col max-h-[90vh]">
+            <div className="p-5 border-b flex justify-between items-center bg-slate-50 shrink-0">
               <h3 className="font-display font-extrabold text-sm flex items-center gap-2 text-slate-900">
-                <i className="ri-user-add-line text-lg text-indigo-600"></i> {editingUser ? 'Editar Configuración de Usuario' : 'Registrar Nuevo Integrante'}
+                <i className="ri-user-add-line text-lg text-indigo-600"></i>{' '}
+                {editingUser ? 'Editar Configuración de Usuario' : 'Registrar Nuevo Integrante'}
               </h3>
               <button type="button" onClick={() => setShowFormModal(false)} className="text-slate-400 hover:text-slate-600">
                 <i className="ri-close-line text-lg"></i>
               </button>
             </div>
 
-            <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs">
-              
+            <form onSubmit={handleSubmit} className="p-5 space-y-4 text-xs overflow-y-auto">
               {/* Name */}
               <div className="space-y-1">
                 <label className="text-[10px] font-black text-slate-455 uppercase">Nombre Completo *</label>
@@ -500,7 +593,7 @@ export default function UsersView({
 
               {/* Email */}
               <div className="space-y-1">
-                <label className="text-[10px] font-black text-slate-455 uppercase">Correo Electrónico (Vínculo DIAN) *</label>
+                <label className="text-[10px] font-black text-slate-455 uppercase">Correo Electrónico *</label>
                 <input
                   type="email"
                   required
@@ -511,10 +604,24 @@ export default function UsersView({
                 />
               </div>
 
+              {/* Password */}
+              <div className="space-y-1">
+                <label className="text-[10px] font-black text-slate-455 uppercase">
+                  {editingUser ? 'Nueva Contraseña (opcional, mín. 8 caracteres)' : 'Contraseña Inicial (mín. 8 caracteres) *'}
+                </label>
+                <input
+                  type="password"
+                  required={!editingUser}
+                  minLength={editingUser ? undefined : 8}
+                  value={formPassword}
+                  onChange={(e) => setFormPassword(e.target.value)}
+                  placeholder={editingUser ? 'Dejar vacío para conservar la actual' : '••••••••'}
+                  className="w-full bg-slate-100 border rounded-xl p-2.5 outline-none font-bold text-slate-800 text-xs focus:bg-white focus:border-indigo-500"
+                />
+              </div>
+
               {/* Grid: Role & Cargo */}
               <div className="grid grid-cols-2 gap-3">
-                
-                {/* Role Selected */}
                 <div className="space-y-1">
                   <label className="text-[10px] font-black text-slate-455 uppercase">Responsabilidad Legal</label>
                   <select
@@ -529,7 +636,6 @@ export default function UsersView({
                   </select>
                 </div>
 
-                {/* Cargo */}
                 <div className="space-y-1">
                   <label className="text-[10px] font-black text-slate-455 uppercase">Cargo o Ficha</label>
                   <input
@@ -540,14 +646,36 @@ export default function UsersView({
                     className="w-full bg-slate-100 border rounded-xl p-2.5 outline-none font-bold text-slate-800 text-xs focus:bg-white focus:border-indigo-500"
                   />
                 </div>
-
               </div>
+
+              {/* Company Assignments (company_users) */}
+              {companies.length > 0 && (
+                <div className="space-y-1.5">
+                  <label className="text-[10px] font-black text-slate-455 uppercase block">
+                    Empresas Autorizadas (company_users)
+                  </label>
+                  <div className="max-h-28 overflow-y-auto space-y-1 p-2.5 bg-slate-50 rounded-xl border">
+                    {companies.map((co) => (
+                      <label key={co.id} className="flex items-center gap-2 cursor-pointer text-[11px] font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={formAllowedCompanies.includes(co.id)}
+                          onChange={() => toggleCompanySelection(co.id)}
+                          className="rounded border-slate-300 text-indigo-600"
+                        />
+                        <span className="truncate">{co.name}</span>
+                        <span className="text-[9px] font-mono text-slate-400 ml-auto">{co.nit}</span>
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               {/* Status active switch */}
               <div className="flex items-center justify-between p-3 bg-slate-50 rounded-xl border">
                 <div>
                   <p className="font-extrabold text-slate-800">Estado de Cuenta</p>
-                  <p className="text-[9px] text-slate-450">Permitir el login electrónico inmediato con este correo.</p>
+                  <p className="text-[9px] text-slate-450">Permitir el acceso al sistema con este correo.</p>
                 </div>
                 <input
                   type="checkbox"
@@ -557,20 +685,17 @@ export default function UsersView({
                 />
               </div>
 
-              {/* Alert note of security policy */}
-              <div className="p-3 bg-amber-50 border border-amber-100 text-amber-850 rounded-lg text-[9px] leading-relaxed">
-                Este software cumple con el estándar de auditoría de doble factor. Todo cambio o registro contable realizado por este usuario quedará documentado con su huella para fines de fiscalización de la DIAN.
-              </div>
-
               {/* Buttons */}
               <div className="flex gap-2 justify-end pt-4 border-t">
                 <button
                   type="submit"
-                  className="bg-indigo-600 hover:bg-slate-700 text-white font-black px-4.5 py-2.5 rounded-xl cursor-pointer shadow flex items-center gap-1.5 transition-all"
+                  disabled={submitting}
+                  className="bg-indigo-600 hover:bg-indigo-500 text-white font-black px-4.5 py-2.5 rounded-xl cursor-pointer shadow flex items-center gap-1.5 transition-all"
                 >
-                  <i className="ri-checkbox-circle-line"></i> {editingUser ? 'Actualizar Datos' : 'Autorizar y Guardar'}
+                  <i className="ri-checkbox-circle-line"></i>{' '}
+                  {submitting ? 'Guardando...' : editingUser ? 'Actualizar Datos' : 'Autorizar y Guardar'}
                 </button>
-                
+
                 <button
                   type="button"
                   onClick={() => setShowFormModal(false)}
@@ -579,9 +704,7 @@ export default function UsersView({
                   Regresar
                 </button>
               </div>
-
             </form>
-
           </div>
         </div>
       )}
@@ -590,18 +713,12 @@ export default function UsersView({
       <ConfirmModal
         isOpen={deleteConfirm !== null}
         title="Desvincular Usuario"
-        message={`¿Desea desvincular al usuario ${deleteConfirm?.name}? Perderá sus configuraciones de acceso.`}
-        confirmText="Desvincular"
+        message={`¿Desea eliminar al usuario ${deleteConfirm?.name}? Se revocará inmediatamente su acceso en PostgreSQL.`}
+        confirmText="Eliminar"
         cancelText="Regresar"
-        onConfirm={() => {
-          if (deleteConfirm && onDeleteUser) {
-            onDeleteUser(deleteConfirm.id);
-            setDeleteConfirm(null);
-          }
-        }}
+        onConfirm={handleConfirmDelete}
         onCancel={() => setDeleteConfirm(null)}
       />
-
     </div>
   );
 }

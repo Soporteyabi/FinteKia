@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { Tercero, Product, Voucher, InventoryItem } from '../types';
+import { canAccessView } from '../utils/rbac';
 
 export interface QuickSearchModalProps {
   isOpen: boolean;
@@ -10,6 +11,7 @@ export interface QuickSearchModalProps {
   inventory: InventoryItem[];
   onNavigateToView: (view: string, extra?: any) => void;
   theme?: string;
+  userRole?: string;
 }
 
 type SearchCategory = 'all' | 'terceros' | 'productos' | 'documentos' | 'modulos';
@@ -35,7 +37,8 @@ export default function QuickSearchModal({
   vouchers,
   inventory,
   onNavigateToView,
-  theme = 'navy_dark'
+  theme = 'navy_dark',
+  userRole = 'Admin'
 }: QuickSearchModalProps) {
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<SearchCategory>('all');
@@ -92,8 +95,9 @@ export default function QuickSearchModal({
     { id: 'ordenes_prod', name: 'Producción & Recetas BOM (MRP)', icon: 'ri-settings-4-line', section: 'Producción', keywords: 'produccion mrp fabricacion recetas bom ordenes' },
     { id: 'database', name: 'Base de Datos PostgreSQL (Cloud SQL)', icon: 'ri-database-2-line', section: 'Sistema', keywords: 'sql postgres database tablas sync nube' },
     { id: 'alanube_config', name: 'Configuración API DIAN (Alanube)', icon: 'ri-cloud-line', section: 'Sistema', keywords: 'alanube dian api token certificado resolucion' },
-    { id: 'empresa', name: 'Configuración de la Empresa', icon: 'ri-building-4-line', section: 'Sistema', keywords: 'empresa nit logo razon social datos organizacion' }
-  ], []);
+    { id: 'empresa', name: 'Configuración de la Empresa', icon: 'ri-building-4-line', section: 'Sistema', keywords: 'empresa nit logo razon social datos organizacion' },
+    { id: 'usuarios', name: 'Gestión de Usuarios & Roles (RBAC)', icon: 'ri-user-settings-line', section: 'Sistema', keywords: 'usuarios roles permisos rbac admin' },
+  ].filter((mod) => canAccessView(userRole, mod.id)), [userRole]);
 
   // Normalize string for accents & case-insensitive matching
   const normalize = (str: string) => {

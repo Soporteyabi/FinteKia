@@ -8,7 +8,7 @@ interface SidebarProps {
   activeView: string;
   setActiveView: (view: string) => void;
   currentUser: { name: string; role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario'; email?: string };
-  switchCurrentUser: (role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario') => void;
+  switchCurrentUser?: (role: 'Admin' | 'Contador' | 'Vendedor' | 'Operario') => void;
   onSwitchCompany: (id: string) => void;
   onCreateCompany: () => void;
   kioskMode: boolean;
@@ -379,7 +379,7 @@ export default function Sidebar({
         { id: 'seguridad', label: 'Seguridad & Respaldos', icon: 'ri-shield-keyhole-line', badge: 'BACKUP', roles: ['Admin', 'Contador'] },
         { id: 'database', label: 'Base de Datos & Supabase', icon: 'ri-database-2-line', badge: 'SQL', roles: ['Admin', 'Contador'] },
         { id: 'alanube_config', label: 'API Alanube & DIAN', icon: 'ri-cloud-line', badge: 'DIAN API', roles: ['Admin', 'Contador'] },
-        { id: 'usuarios', label: 'Control de Usuarios', icon: 'ri-user-settings-line', roles: ['Admin', 'Contador'] },
+        { id: 'usuarios', label: 'Control de Usuarios', icon: 'ri-user-settings-line', roles: ['Admin'] },
       ]
     }
   ], [currentCompany.enableProduction]);
@@ -868,20 +868,14 @@ export default function Sidebar({
               <div className="min-w-0 flex-1 leading-normal">
                 <h4 className={`text-xs truncate leading-tight ${isLight ? 'font-black text-slate-950' : 'font-bold text-white'}`}>{currentUser.name}</h4>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <select
-                    value={currentUser.role}
-                    onChange={(e) => switchCurrentUser(e.target.value as any)}
-                    id="user-role-select"
-                    aria-label="Rol de usuario actual"
-                    className={`bg-transparent border-0 text-[10px] font-mono font-bold focus:ring-0 p-0 cursor-pointer uppercase tracking-wider block ${
-                      isLight ? 'text-blue-700 font-black' : 'text-cyan-400 hover:text-cyan-300'
+                  <span
+                    id="user-role-badge"
+                    className={`text-[10px] font-mono font-bold uppercase tracking-wider block ${
+                      isLight ? 'text-blue-700 font-black' : 'text-cyan-400'
                     }`}
                   >
-                    <option value="Admin" className={isLight ? "bg-white text-slate-950 font-bold" : "bg-[#0d1424] text-white"}>Admin</option>
-                    <option value="Contador" className={isLight ? "bg-white text-slate-950 font-bold" : "bg-[#0d1424] text-white"}>Contador</option>
-                    <option value="Vendedor" className={isLight ? "bg-white text-slate-950 font-bold" : "bg-[#0d1424] text-white"}>Vendedor</option>
-                    <option value="Operario" className={isLight ? "bg-white text-slate-950 font-bold" : "bg-[#0d1424] text-white"}>Operario</option>
-                  </select>
+                    {currentUser.role}
+                  </span>
                 </div>
               </div>
 

@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { Voucher, Tercero, Product, BOM, InventoryItem, Company, TechServiceOrder } from '../types';
 import { THEMES_MAP } from './Sidebar';
+import { canAccessView } from '../utils/rbac';
 import { motion, AnimatePresence } from 'motion/react';
 import CashFlowTrendChart from './CashFlowTrendChart';
 import DailySalesTrendChart from './DailySalesTrendChart';
@@ -79,7 +80,7 @@ export default function DashboardView({
   margin,
   clientsCount,
   suppliersCount,
-  currentUser = { name: 'Washington Quiñones', role: 'Administrador' },
+  currentUser = { name: 'Washington Quiñones', role: 'Admin' },
   searchQuery = '',
   currentCompany,
   onUpdateCompany,
@@ -392,8 +393,47 @@ export default function DashboardView({
   // Defined with explicit category color (--cat-color):
   // Tecnología = #0EA5E9 | Comercial = #3B82F6 | Inventario = #8B5CF6 | Contabilidad = #06B6D4 | Nómina = #10B981 | Inteligencia = #D946EF
   const isProductionActive = currentCompany?.enableProduction !== false;
+  const userRole = currentUser?.role || 'Vendedor';
 
-  const categories = useMemo(() => [
+  const CARD_REQUIRED_VIEW: Record<string, string> = {
+    servicios_tech: 'servicios_tech',
+    productos_tech: 'servicios_tech',
+    garantias_tech: 'servicios_tech',
+    ventas: 'facturacion',
+    compras: 'compras',
+    clientes: 'terceros',
+    proveedores: 'terceros',
+    productos: 'productos',
+    bodegas: 'bodegas',
+    produccion: 'ordenes_prod',
+    mrp: 'mrp',
+    contabilidad: 'comprobantes',
+    bancos: 'bancos',
+    cartera: 'cartera',
+    reportes: 'impuestos',
+    flujo_caja: 'bancos',
+    nomina: 'nomina',
+    ai_advisor: 'ai_advisor',
+    configuracion: 'empresa',
+  };
+
+  const LINK_REQUIRED_VIEW_BY_LABEL: Record<string, string> = {
+    'Cartera de Crédito CxC': 'cartera',
+    'Pagos y Tesorería': 'bancos',
+    'Kardex y Movimientos': 'bodegas',
+    'Ajustes de Inventario': 'bodegas',
+    'Control de Calidad': 'calidad',
+    'Balance General': 'comprobantes',
+    'Estado de Resultados (PyG)': 'presupuestos',
+    'Presupuestos de Operación': 'presupuestos',
+    'Bancos y Conciliación': 'bancos',
+    'Datos de Empresa': 'empresa',
+    'Seguridad & Respaldos': 'seguridad',
+    'Usuarios y Roles': 'usuarios',
+    'Parámetros e Impuestos': 'impuestos',
+  };
+
+  const rawCategories = useMemo(() => [
     {
       id: 'tecnologia',
       name: 'Tecnología, Hardware & Servicios TI',
@@ -692,6 +732,26 @@ export default function DashboardView({
       ]
     }
   ], [isProductionActive, setActiveView]);
+
+  const categories = useMemo(() => {
+    return rawCategories
+      .map((cat) => ({
+        ...cat,
+        cards: cat.cards
+          .filter((card) => {
+            const reqView = CARD_REQUIRED_VIEW[card.id];
+            return !reqView || canAccessView(userRole, reqView);
+          })
+          .map((card) => ({
+            ...card,
+            links: card.links?.filter((lnk) => {
+              const linkView = LINK_REQUIRED_VIEW_BY_LABEL[lnk.label];
+              return !linkView || canAccessView(userRole, linkView);
+            }),
+          })),
+      }))
+      .filter((cat) => cat.cards.length > 0);
+  }, [rawCategories, userRole]);
 
   // Filter categories according to selected category tab and search query
   const displayedCategories = useMemo(() => {
@@ -1613,14 +1673,16 @@ export default function DashboardView({
                   <i className="ri-checkbox-circle-fill text-[10px]"></i>
                   <span>En línea</span>
                 </div>
-                <button
-                  onClick={() => setActiveView('seguridad')}
-                  className="px-2 py-0.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-bold transition-all flex items-center gap-1 cursor-pointer"
-                  title="Abrir Centro de Seguridad y Respaldos"
-                >
-                  <i className="ri-shield-keyhole-line text-[10px]"></i>
-                  <span>Respaldos</span>
-                </button>
+                {canAccessView(userRole, 'seguridad') && (
+                  <button
+                    onClick={() => setActiveView('seguridad')}
+                    className="px-2 py-0.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white text-[9.5px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                    title="Abrir Centro de Seguridad y Respaldos"
+                  >
+                    <i className="ri-shield-keyhole-line text-[10px]"></i>
+                    <span>Respaldos</span>
+                  </button>
+                )}
               </div>
             </div>
           </div>
