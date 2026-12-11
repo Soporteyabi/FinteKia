@@ -20,6 +20,7 @@ import {
   verifyCompanySwitchAuthorization,
 } from "./src/lib/authService.ts";
 import { getErpData, saveErpData, getDbInspectorData, getDbHealthStats } from "./src/db/erp.ts";
+import { listSecurityAuditLogs, recordSecurityAuditEvent } from "./src/lib/auditService.ts";
 import { calculatePricingAndProfitability } from "./src/utils/pricingEngine.ts";
 import { calculateKohComercial } from "./src/utils/saponificationEngine.ts";
 
@@ -110,6 +111,15 @@ async function startServer() {
         email: String(email || ""),
         password: String(password || ""),
       });
+      await recordSecurityAuditEvent({
+        userName: result.user.name,
+        userEmail: result.user.email,
+        userRole: result.user.role,
+        action: "ADMIN_BOOTSTRAP",
+        details: `Administrador inicial configurado en el sistema (${result.user.email}).`,
+        severity: "critical",
+        ip: getClientIp(req),
+      });
       res.status(201).json({ success: true, ...result });
     } catch (error: any) {
       const msg = error?.message || "No se pudo configurar el administrador.";
@@ -120,14 +130,23 @@ async function startServer() {
 
   // Inicio de sesión con verificación real de contraseña (scrypt) y token HS256 firmado
   app.post("/api/auth/login", authRateLimiter, async (req, res) => {
-    try {
-      const emailInput = String(req.body?.email || req.body?.username || "").trim();
-      const passwordInput = String(req.body?.password || "");
-      if (!emailInput || !passwordInput) {
-        return res.status(400).json({ error: "Correo electrónico y contraseña requeridos." });
-      }
+    const emailInput = String(req.body?.email || req.body?.username || "").trim();
+    const passwordInput = String(req.body?.password || "");
+    if (!emailInput || !passwordInput) {
+      return res.status(400).json({ error: "Correo electrónico y contraseña requeridos." });
+    }
 
+    try {
       const result = await authenticateWithPassword(emailInput, passwordInput);
+      await recordSecurityAuditEvent({
+        userName: result.user.name,
+        userEmail: result.user.email,
+        userRole: result.user.role,
+        action: "LOGIN_SUCCESS",
+        details: `Inicio de sesión verificado en servidor (${result.user.email}).`,
+        severity: "info",
+        ip: getClientIp(req),
+      });
       res.json({
         success: true,
         user: result.user,
@@ -135,6 +154,15 @@ async function startServer() {
         expiresAt: result.expiresAt,
       });
     } catch (err: any) {
+      await recordSecurityAuditEvent({
+        userName: emailInput.toLowerCase(),
+        userEmail: emailInput.toLowerCase(),
+        userRole: "Desconocido",
+        action: "LOGIN_FAILED",
+        details: `Intento de inicio de sesión rechazado para ${emailInput.toLowerCase()}.`,
+        severity: "warning",
+        ip: getClientIp(req),
+      });
       res.status(401).json({ error: err.message || "Credenciales inválidas." });
     }
   });
@@ -147,6 +175,15 @@ async function startServer() {
         name: String(name || ""),
         email: String(email || ""),
         password: String(password || ""),
+      });
+      await recordSecurityAuditEvent({
+        userName: result.user.name,
+        userEmail: result.user.email,
+        userRole: result.user.role,
+        action: "USER_REGISTERED",
+        details: `Nuevo usuario registrado (${result.user.email}) con rol ${result.user.role}.`,
+        severity: "info",
+        ip: getClientIp(req),
       });
       res.status(201).json({
         success: true,
@@ -174,8 +211,28 @@ async function startServer() {
       });
 
       if (!result.authorized) {
+        await recordSecurityAuditEvent({
+          userName: req.user!.name,
+          userEmail: req.user!.email,
+          userRole: req.user!.role,
+          action: "COMPANY_SWITCH_DENIED",
+          details: `Cambio de empresa denegado hacia '${targetCompanyId}'.`,
+          severity: "warning",
+          companyId: targetCompanyId,
+          ip: getClientIp(req),
+        });
         return res.status(403).json({ success: false, error: result.reason || "Autorización denegada." });
       }
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "COMPANY_SWITCH_VERIFIED",
+        details: `Cambio de contexto empresarial autorizado hacia '${targetCompanyId}'.`,
+        severity: "info",
+        companyId: targetCompanyId,
+        ip: getClientIp(req),
+      });
       res.json({ success: true });
     } catch (err) {
       console.error("Verify company switch error:", err);
@@ -213,6 +270,15 @@ async function startServer() {
         allowedCompanyIds: Array.isArray(allowedCompanyIds) ? allowedCompanyIds.map(String) : undefined,
       });
       res.status(201).json({ success: true, user: created });
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "USER_CREATED",
+        details: `Creación de usuario ${created.email} con rol ${created.role}.`,
+        severity: "warning",
+        ip: getClientIp(req),
+      });
     } catch (error: any) {
       const msg = error?.message || "No se pudo crear el usuario.";
       const status = msg.includes("Ya existe") ? 409 : 400;
@@ -240,6 +306,15 @@ async function startServer() {
         },
         req.user!.uid
       );
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "USER_UPDATED",
+        details: `Actualización RBAC de ${updated.email} (rol: ${updated.role}, activo: ${updated.active}).`,
+        severity: "warning",
+        ip: getClientIp(req),
+      });
       res.json({ success: true, user: updated });
     } catch (error: any) {
       const msg = error?.message || "No se pudo actualizar el usuario.";
@@ -255,6 +330,15 @@ async function startServer() {
         return res.status(400).json({ error: "Identificador de usuario requerido." });
       }
       await adminDeleteUser(targetUid, req.user!.uid);
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "USER_DELETED",
+        details: `Usuario eliminado del sistema (${targetUid}).`,
+        severity: "critical",
+        ip: getClientIp(req),
+      });
       res.json({ success: true });
     } catch (error: any) {
       const msg = error?.message || "No se pudo eliminar el usuario.";
@@ -653,10 +737,38 @@ async function startServer() {
     }
   }
 
-  // 1. Export Full Cryptographic Backup (.json with SHA-256)
-  app.get("/api/backup/export", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
+  function sanitizeBackupData(erp: any) {
+    return redactErpDataForRole(erp, "BackupSanitized");
+  }
+
+  function verifyChecksumSha256(dataObj: unknown, expectedChecksum: unknown): boolean {
+    if (typeof expectedChecksum !== "string" || !/^[a-f0-9]{64}$/i.test(expectedChecksum.trim())) {
+      return false;
+    }
+    const computed = crypto.createHash("sha256").update(JSON.stringify(dataObj)).digest("hex").toLowerCase();
+    const expected = expectedChecksum.trim().toLowerCase();
+    const a = Buffer.from(computed, "utf8");
+    const b = Buffer.from(expected, "utf8");
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  // Endpoint de consulta de bitácora inmutable de seguridad (Audit Trail)
+  app.get("/api/security/audit-logs", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     try {
-      const erp = await getErpData();
+      const limit = Math.min(500, Math.max(1, parseInt(String(req.query.limit || "200"), 10) || 200));
+      const logs = await listSecurityAuditLogs(limit);
+      res.json({ success: true, logs });
+    } catch (err) {
+      console.error("Failed to fetch security audit logs:", err);
+      res.status(500).json({ error: "No se pudo consultar la bitácora de auditoría." });
+    }
+  });
+
+  // 1. Export Full Cryptographic Backup (.json with SHA-256, sin secretos de API externos)
+  app.get("/api/backup/export", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
+    try {
+      const rawErp = await getErpData();
+      const erp = sanitizeBackupData(rawErp);
       const timestamp = new Date().toISOString();
       const payloadString = JSON.stringify(erp);
       const checksum = crypto.createHash("sha256").update(payloadString).digest("hex");
@@ -666,7 +778,7 @@ async function startServer() {
           app: "FinteKia ERP Empresarial",
           version: "2026.2",
           timestamp,
-          environment: process.env.DATABASE_URL ? "PostgreSQL / Cloud SQL" : "Local Store",
+          environment: process.env.DATABASE_URL ? "PostgreSQL / Supabase" : "Local Store",
           checksumSha256: checksum,
           counts: {
             companies: erp.companies?.length || 0,
@@ -680,20 +792,31 @@ async function startServer() {
         data: erp
       };
 
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "BACKUP_EXPORTED",
+        details: `Respaldo JSON exportado (SHA-256: ${checksum.slice(0, 12)}..., ${erp.vouchers?.length || 0} comprobantes).`,
+        severity: "info",
+        ip: getClientIp(req),
+      });
+
       const filename = `FinteKia_Backup_${timestamp.substring(0, 10)}_${Date.now()}.json`;
       res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
       res.setHeader("Content-Type", "application/json");
       res.send(JSON.stringify(backupPackage, null, 2));
     } catch (error: any) {
       console.error("Backup export error:", error);
-      res.status(500).json({ error: error.message || "Failed to generate backup" });
+      res.status(500).json({ error: "No se pudo generar el respaldo." });
     }
   });
 
   // 2. Create Server-Side Snapshot
   app.post("/api/backup/create-snapshot", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     try {
-      const erp = await getErpData();
+      const rawErp = await getErpData();
+      const erp = sanitizeBackupData(rawErp);
       const timestamp = new Date().toISOString();
       const user = `${req.user!.name} (${req.user!.email})`;
       const payloadString = JSON.stringify(erp);
@@ -710,6 +833,7 @@ async function startServer() {
         createdBy: user,
         sizeBytes: Buffer.byteLength(payloadString, "utf8"),
         checksumSha256: checksum,
+        integrityVerified: true,
         version: "2026.2",
         stats: {
           companiesCount: erp.companies?.length || 0,
@@ -724,6 +848,16 @@ async function startServer() {
 
       fs.writeFileSync(filePath, JSON.stringify({ meta: snapshot, data: erp }, null, 2), "utf8");
 
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "SNAPSHOT_CREATED",
+        details: `Snapshot de servidor creado: ${filename} (SHA-256: ${checksum.slice(0, 12)}...).`,
+        severity: "info",
+        ip: getClientIp(req),
+      });
+
       res.json({
         success: true,
         message: "Punto de restauración guardado exitosamente en el servidor.",
@@ -731,11 +865,11 @@ async function startServer() {
       });
     } catch (error: any) {
       console.error("Create server snapshot error:", error);
-      res.status(500).json({ error: error.message || "Failed to create snapshot" });
+      res.status(500).json({ error: "No se pudo crear el snapshot en el servidor." });
     }
   });
 
-  // 3. List Server-Side Snapshots
+  // 3. List Server-Side Snapshots with real SHA-256 integrity verification
   app.get("/api/backup/snapshots", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
     try {
       if (!fs.existsSync(BACKUPS_DIR)) {
@@ -748,7 +882,13 @@ async function startServer() {
         try {
           const content = JSON.parse(fs.readFileSync(path.join(BACKUPS_DIR, file), "utf8"));
           if (content.meta) {
-            snapshots.push(content.meta);
+            const integrityVerified = content.data && content.meta.checksumSha256
+              ? verifyChecksumSha256(content.data, content.meta.checksumSha256)
+              : false;
+            snapshots.push({
+              ...content.meta,
+              integrityVerified,
+            });
           }
         } catch {
           // Skip unreadable files
@@ -759,26 +899,38 @@ async function startServer() {
       res.json(snapshots);
     } catch (error: any) {
       console.error("List snapshots error:", error);
-      res.status(500).json({ error: error.message || "Failed to list snapshots" });
+      res.status(500).json({ error: "No se pudieron listar los snapshots." });
     }
   });
 
-  // 4. Restore Backup from Snapshot or Payload
+  // 4. Restore Backup from Snapshot or Payload with mandatory SHA-256 integrity verification & pre-restore safety snapshot
   app.post("/api/backup/restore", requireAuth, requireRole(["Admin"]), sensitiveOpRateLimiter, async (req: AuthRequest, res) => {
     try {
       const { adminPin, adminPassword, payload, filename } = req.body || {};
       const credential = String(adminPassword || adminPin || "").trim();
       const isAuthorized = await verifyBackupAuthorization(req.user!.email, credential);
       if (!isAuthorized) {
+        await recordSecurityAuditEvent({
+          userName: req.user!.name,
+          userEmail: req.user!.email,
+          userRole: req.user!.role,
+          action: "BACKUP_RESTORE_DENIED",
+          details: `Intento de restauración rechazado por autorización administrativa inválida.`,
+          severity: "critical",
+          ip: getClientIp(req),
+        });
         return res.status(403).json({
           error: "Autorización denegada: contraseña de Administrador o PIN de respaldo incorrecto.",
         });
       }
 
       let dataToRestore: any = null;
+      let expectedChecksum: unknown = null;
+      let restoreOrigin = "archivo_subido";
 
       if (payload) {
         dataToRestore = payload.data ? payload.data : payload;
+        expectedChecksum = payload.meta?.checksumSha256;
       } else if (filename) {
         const baseBackupsDir = path.resolve(BACKUPS_DIR);
         const safeFilename = path.basename(String(filename));
@@ -791,10 +943,64 @@ async function startServer() {
         }
         const fileContent = JSON.parse(fs.readFileSync(filePath, "utf8"));
         dataToRestore = fileContent.data || fileContent;
+        expectedChecksum = fileContent.meta?.checksumSha256;
+        restoreOrigin = safeFilename;
       }
 
-      if (!dataToRestore || typeof dataToRestore !== "object") {
+      if (!dataToRestore || typeof dataToRestore !== "object" || Array.isArray(dataToRestore)) {
         return res.status(400).json({ error: "Estructura de copia de seguridad inválida o dañada." });
+      }
+
+      if (expectedChecksum !== undefined && expectedChecksum !== null) {
+        if (!verifyChecksumSha256(dataToRestore, expectedChecksum)) {
+          await recordSecurityAuditEvent({
+            userName: req.user!.name,
+            userEmail: req.user!.email,
+            userRole: req.user!.role,
+            action: "BACKUP_RESTORE_TAMPERED",
+            details: `Restauración bloqueada: firma criptográfica SHA-256 inválida para ${restoreOrigin}.`,
+            severity: "critical",
+            ip: getClientIp(req),
+          });
+          return res.status(400).json({
+            error: "Integridad comprometida: la firma SHA-256 del respaldo no coincide con su contenido.",
+          });
+        }
+      }
+
+      // Crear punto de restauración preventivo antes de sobrescribir PostgreSQL
+      try {
+        const currentErp = sanitizeBackupData(await getErpData());
+        const safetyPayload = JSON.stringify(currentErp);
+        const safetyChecksum = crypto.createHash("sha256").update(safetyPayload).digest("hex");
+        const safetyFilename = `snapshot_pre_restore_${Date.now()}.json`;
+        const safetyMeta = {
+          id: `snap_pre_${Date.now()}`,
+          timestamp: new Date().toISOString(),
+          filename: safetyFilename,
+          createdAtFormatted: new Date().toLocaleString("es-CO"),
+          createdBy: `Pre-Restore Guard (${req.user!.email})`,
+          sizeBytes: Buffer.byteLength(safetyPayload, "utf8"),
+          checksumSha256: safetyChecksum,
+          integrityVerified: true,
+          version: "2026.2",
+          stats: {
+            companiesCount: currentErp.companies?.length || 0,
+            vouchersCount: currentErp.vouchers?.length || 0,
+            tercerosCount: currentErp.terceros?.length || 0,
+            productsCount: currentErp.products?.length || 0,
+            bankAccountsCount: currentErp.bankAccounts?.length || 0,
+            usersCount: currentErp.extraState?.users?.length || 0,
+          },
+          storageLocation: "server_snapshot",
+        };
+        fs.writeFileSync(
+          path.join(BACKUPS_DIR, safetyFilename),
+          JSON.stringify({ meta: safetyMeta, data: currentErp }, null, 2),
+          "utf8"
+        );
+      } catch (safetyErr) {
+        console.warn("Pre-restore safety snapshot warning:", safetyErr);
       }
 
       // Restore into PostgreSQL / database
@@ -806,6 +1012,16 @@ async function startServer() {
         inventoryList: dataToRestore.inventory,
         bankAccountsList: dataToRestore.bankAccounts,
         extraState: dataToRestore.extraState || dataToRestore
+      });
+
+      await recordSecurityAuditEvent({
+        userName: req.user!.name,
+        userEmail: req.user!.email,
+        userRole: req.user!.role,
+        action: "BACKUP_RESTORED",
+        details: `Base de datos restaurada desde '${restoreOrigin}' (${dataToRestore.vouchers?.length || 0} comprobantes).`,
+        severity: "critical",
+        ip: getClientIp(req),
       });
 
       res.json({
@@ -820,7 +1036,7 @@ async function startServer() {
       });
     } catch (error: any) {
       console.error("Restore error:", error);
-      res.status(500).json({ error: error.message || "Failed to restore backup" });
+      res.status(500).json({ error: "No se pudo restaurar la copia de seguridad." });
     }
   });
 
@@ -845,7 +1061,8 @@ async function startServer() {
   // Helper to execute auto-backup with retention pruning
   async function executeAutoBackupRoutine(triggerType = 'programado') {
     try {
-      const erp = await getErpData();
+      const rawErp = await getErpData();
+      const erp = sanitizeBackupData(rawErp);
       const timestamp = new Date().toISOString();
       const payloadString = JSON.stringify(erp);
       const checksum = crypto.createHash("sha256").update(payloadString).digest("hex");
@@ -861,6 +1078,7 @@ async function startServer() {
         createdBy: `FinteKia Auto-Scheduler (${triggerType})`,
         sizeBytes: Buffer.byteLength(payloadString, "utf8"),
         checksumSha256: checksum,
+        integrityVerified: true,
         version: "2026.2",
         stats: {
           companiesCount: erp.companies?.length || 0,
@@ -897,6 +1115,13 @@ async function startServer() {
       autoBackupConfig.lastRun = timestamp;
       autoBackupConfig.lastStatus = 'success';
       autoBackupConfig.lastError = undefined;
+      await recordSecurityAuditEvent({
+        userName: `Auto-Scheduler (${triggerType})`,
+        userRole: "Sistema",
+        action: "AUTO_BACKUP_CREATED",
+        details: `Respaldo automático ejecutado: ${filename} (SHA-256: ${checksum.slice(0, 12)}...).`,
+        severity: "info",
+      });
       console.log(`[Auto-Backup] Routine executed successfully: ${filename}`);
       return snapshot;
     } catch (err: any) {

@@ -550,10 +550,12 @@ export interface AuditLogEntry {
   timestamp: string;
   userId?: string;
   userName: string;
+  userEmail?: string;
   userRole: string;
-  action: 'LOGIN' | 'SWITCH_COMPANY' | 'CREATE_VOUCHER' | 'EDIT_COMPANY' | 'BACKUP_CREATED' | 'BACKUP_RESTORED' | 'SECURITY_PIN_CHANGED' | 'SYNC_DB' | 'EXPORT_DATA' | 'PARAM_UPDATE';
+  action: string;
   details: string;
   ipOrDevice?: string;
+  ip?: string;
   severity: 'info' | 'warning' | 'critical';
   companyId?: string;
   companyName?: string;
@@ -567,6 +569,7 @@ export interface BackupSnapshot {
   createdBy: string;
   sizeBytes: number;
   checksumSha256: string;
+  integrityVerified?: boolean;
   version: string;
   stats: {
     companiesCount: number;

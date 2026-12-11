@@ -32,9 +32,11 @@ export default function SecurityBackupView({
   const [isRestoring, setIsRestoring] = useState<boolean>(false);
   const [showRestoreModal, setShowRestoreModal] = useState<boolean>(false);
 
-  // Audit filter state
+  // Audit filter state & real server audit logs
   const [auditFilter, setAuditFilter] = useState<'all' | 'info' | 'warning' | 'critical'>('all');
   const [auditSearch, setAuditSearch] = useState<string>('');
+  const [serverAuditLogs, setServerAuditLogs] = useState<AuditLogEntry[]>([]);
+  const [loadingAuditLogs, setLoadingAuditLogs] = useState<boolean>(false);
 
   // Local safety net status
   const [localBackupInfo, setLocalBackupInfo] = useState<{ exists: boolean; timestamp?: string; sizeKb?: number }>({ exists: false });
@@ -106,7 +108,24 @@ export default function SecurityBackupView({
     }
   };
 
-  // Load server snapshots
+  // Load server snapshots & immutable audit trail
+  const fetchAuditLogs = async () => {
+    try {
+      setLoadingAuditLogs(true);
+      const res = await apiFetch('/api/security/audit-logs');
+      if (res.ok) {
+        const data = await res.json();
+        if (Array.isArray(data.logs)) {
+          setServerAuditLogs(data.logs);
+        }
+      }
+    } catch (err) {
+      console.error('Error fetching server audit logs:', err);
+    } finally {
+      setLoadingAuditLogs(false);
+    }
+  };
+
   const fetchSnapshots = async () => {
     try {
       setLoadingSnapshots(true);
@@ -145,6 +164,7 @@ export default function SecurityBackupView({
     fetchSnapshots();
     checkLocalBackup();
     fetchAutoConfig();
+    fetchAuditLogs();
   }, []);
 
   // 1. Download Full Cryptographic Backup File (.json)
@@ -180,12 +200,13 @@ export default function SecurityBackupView({
       }));
       checkLocalBackup();
 
-      // Log audit
+      // Log audit & refresh server trail
       addAuditLog({
         action: 'BACKUP_CREATED',
         details: `Copia de seguridad completa descargada exitosamente en formato JSON con firma SHA-256.`,
         severity: 'info'
       });
+      fetchAuditLogs();
 
       toast.success('Copia de seguridad descargada con éxito. Archívela en un lugar seguro.', 'Respaldo Generado');
     } catch (err: any) {
@@ -207,6 +228,7 @@ export default function SecurityBackupView({
 
       toast.success('Punto de restauración guardado en el servidor.', 'Snapshot Creado');
       fetchSnapshots();
+      fetchAuditLogs();
 
       addAuditLog({
         action: 'BACKUP_CREATED',
@@ -321,39 +343,16 @@ export default function SecurityBackupView({
     }));
   };
 
-  // Combined audit logs (from state plus defaults)
-  const auditLogsList: AuditLogEntry[] = (state.auditLogs && state.auditLogs.length > 0) ? state.auditLogs : [
-    {
-      id: 'aud-seed-1',
-      timestamp: new Date(Date.now() - 3600000 * 2).toISOString(),
-      userName: state.currentUser.name || 'Washington Quiñones',
-      userRole: 'Admin',
-      action: 'LOGIN',
-      details: 'Inicio de sesión seguro autenticado con privilegios administrativos.',
-      severity: 'info',
-      companyName: 'FinteKia Tech & Solutions S.A.S.'
-    },
-    {
-      id: 'aud-seed-2',
-      timestamp: new Date(Date.now() - 3600000 * 5).toISOString(),
-      userName: state.currentUser.name || 'Washington Quiñones',
-      userRole: 'Admin',
-      action: 'SYNC_DB',
-      details: 'Sincronización de base de datos con Cloud SQL PostgreSQL completada.',
-      severity: 'info',
-      companyName: 'FinteKia Tech & Solutions S.A.S.'
-    },
-    {
-      id: 'aud-seed-3',
-      timestamp: new Date(Date.now() - 86400000).toISOString(),
-      userName: 'Sistema Automático',
-      userRole: 'Admin',
-      action: 'BACKUP_CREATED',
-      details: 'Punto de restauración automático de seguridad guardado en disco persistente.',
-      severity: 'info',
-      companyName: 'FinteKia Tech & Solutions S.A.S.'
-    }
-  ];
+  // Combined audit logs (prioritize immutable server trail, fallback to local recorded entries)
+  const auditLogsList: AuditLogEntry[] = (() => {
+    const merged = [...serverAuditLogs, ...(state.auditLogs || [])];
+    const seen = new Set<string>();
+    return merged.filter((item) => {
+      if (seen.has(item.id)) return false;
+      seen.add(item.id);
+      return true;
+    });
+  })();
 
   const filteredLogs = auditLogsList.filter(log => {
     if (auditFilter !== 'all' && log.severity !== auditFilter) return false;
@@ -877,9 +876,20 @@ export default function SecurityBackupView({
                             <i className="ri-file-code-line text-blue-500 text-base"></i>
                             <div>
                               <span className="font-bold block text-slate-900 dark:text-white">{snap.filename}</span>
-                              <span className="text-[10px] font-mono text-slate-400 truncate max-w-[180px] block">
-                                SHA: {snap.checksumSha256?.substring(0, 16)}...
-                              </span>
+                              <div className="flex items-center gap-1.5 mt-0.5">
+                                <span className="text-[10px] font-mono text-slate-400 truncate max-w-[160px] block">
+                                  SHA: {snap.checksumSha256?.substring(0, 14)}...
+                                </span>
+                                {snap.integrityVerified !== undefined && (
+                                  <span className={`px-1.5 py-0.2 rounded text-[9px] font-mono font-bold ${
+                                    snap.integrityVerified
+                                      ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                                      : 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+                                  }`}>
+                                    {snap.integrityVerified ? 'SHA OK' : 'ALTERADO'}
+                                  </span>
+                                )}
+                              </div>
                             </div>
                           </div>
                         </td>
@@ -965,6 +975,17 @@ export default function SecurityBackupView({
                   Advertencias
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={fetchAuditLogs}
+                disabled={loadingAuditLogs}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-all cursor-pointer ${
+                  isLight ? 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-slate-800' : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                }`}
+              >
+                <i className={`ri-refresh-line ${loadingAuditLogs ? 'animate-spin' : ''}`}></i>
+                <span>Actualizar</span>
+              </button>
             </div>
           </div>
 
