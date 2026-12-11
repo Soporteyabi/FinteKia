@@ -15,6 +15,7 @@ import {
   getAuthBootstrapStatus,
   listSanitizedUsers,
   registerStandardUser,
+  verifyBackupAuthorization,
 } from "./src/lib/authService.ts";
 import { getErpData, saveErpData, getDbInspectorData } from "./src/db/erp.ts";
 import { calculatePricingAndProfitability } from "./src/utils/pricingEngine.ts";
@@ -210,7 +211,7 @@ async function startServer() {
   });
 
   // Get ERP Data from Cloud SQL
-  app.get("/api/erp/data", async (_req, res) => {
+  app.get("/api/erp/data", requireAuth, async (_req: AuthRequest, res) => {
     try {
       const data = await getErpData();
       res.json(data);
@@ -221,9 +222,15 @@ async function startServer() {
   });
 
   // Sync / Save ERP Data to Cloud SQL
-  app.post("/api/erp/sync", async (req, res) => {
+  app.post("/api/erp/sync", requireAuth, async (req: AuthRequest, res) => {
     try {
-      const result = await saveErpData(req.body);
+      const body = req.body && typeof req.body === "object" ? req.body : {};
+      const canModifyCompanies = req.user!.role === "Admin" || req.user!.role === "Contador";
+      const sanitizedPayload = {
+        ...body,
+        companiesList: canModifyCompanies ? body.companiesList : undefined,
+      };
+      const result = await saveErpData(sanitizedPayload);
       res.json(result);
     } catch (error: any) {
       console.error("Failed to sync ERP data:", error);
@@ -232,7 +239,7 @@ async function startServer() {
   });
 
   // Get Database Inspector Data (Tables, Counts, Preview)
-  app.get("/api/db/inspector", async (_req, res) => {
+  app.get("/api/db/inspector", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
     try {
       const inspectorData = await getDbInspectorData();
       res.json(inspectorData);
@@ -244,7 +251,7 @@ async function startServer() {
 
   // --- High-Scale Paginated Historical Transactions Endpoints ---
   // Designed for companies with >5 years of ledger history or hundreds of thousands of records
-  app.get("/api/erp/transactions/paginated", async (req, res) => {
+  app.get("/api/erp/transactions/paginated", requireAuth, requireRole(["Admin", "Contador", "Vendedor"]), async (req: AuthRequest, res) => {
     try {
       const page = Math.max(1, parseInt(req.query.page as string) || 1);
       const limit = Math.min(500, Math.max(1, parseInt(req.query.limit as string) || 50));
@@ -336,7 +343,7 @@ async function startServer() {
   });
 
   // Partitioned year-by-year summary for historical synchronization (>5 years)
-  app.get("/api/erp/sync/historical-partitions", async (_req, res) => {
+  app.get("/api/erp/sync/historical-partitions", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
     try {
       const erp = await getErpData();
       const allVouchers = erp.vouchers || [];
@@ -380,7 +387,7 @@ async function startServer() {
   });
 
   // Batch chunk ingestion for bulk import / mass synchronization
-  app.post("/api/erp/transactions/batch-sync", async (req, res) => {
+  app.post("/api/erp/transactions/batch-sync", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     try {
       const { batchId, chunkIndex, totalChunks, records, entity = "vouchers" } = req.body;
       if (!Array.isArray(records)) {
@@ -428,7 +435,7 @@ async function startServer() {
   }
 
   // 1. Export Full Cryptographic Backup (.json with SHA-256)
-  app.get("/api/backup/export", async (_req, res) => {
+  app.get("/api/backup/export", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
     try {
       const erp = await getErpData();
       const timestamp = new Date().toISOString();
@@ -465,11 +472,11 @@ async function startServer() {
   });
 
   // 2. Create Server-Side Snapshot
-  app.post("/api/backup/create-snapshot", async (req, res) => {
+  app.post("/api/backup/create-snapshot", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     try {
       const erp = await getErpData();
       const timestamp = new Date().toISOString();
-      const user = req.body.user || "Administrador";
+      const user = `${req.user!.name} (${req.user!.email})`;
       const payloadString = JSON.stringify(erp);
       const checksum = crypto.createHash("sha256").update(payloadString).digest("hex");
 
@@ -510,7 +517,7 @@ async function startServer() {
   });
 
   // 3. List Server-Side Snapshots
-  app.get("/api/backup/snapshots", async (_req, res) => {
+  app.get("/api/backup/snapshots", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
     try {
       if (!fs.existsSync(BACKUPS_DIR)) {
         return res.json([]);
@@ -538,11 +545,15 @@ async function startServer() {
   });
 
   // 4. Restore Backup from Snapshot or Payload
-  app.post("/api/backup/restore", async (req, res) => {
+  app.post("/api/backup/restore", requireAuth, requireRole(["Admin"]), async (req: AuthRequest, res) => {
     try {
-      const { adminPin, payload, filename } = req.body;
-      if (adminPin !== "1234") {
-        return res.status(403).json({ error: "PIN de Administrador incorrecto (Predeterminado: 1234)." });
+      const { adminPin, adminPassword, payload, filename } = req.body || {};
+      const credential = String(adminPassword || adminPin || "").trim();
+      const isAuthorized = await verifyBackupAuthorization(req.user!.email, credential);
+      if (!isAuthorized) {
+        return res.status(403).json({
+          error: "Autorización denegada: contraseña de Administrador o PIN de respaldo incorrecto.",
+        });
       }
 
       let dataToRestore: any = null;
@@ -550,7 +561,12 @@ async function startServer() {
       if (payload) {
         dataToRestore = payload.data ? payload.data : payload;
       } else if (filename) {
-        const filePath = path.join(BACKUPS_DIR, filename);
+        const baseBackupsDir = path.resolve(BACKUPS_DIR);
+        const safeFilename = path.basename(String(filename));
+        const filePath = path.resolve(baseBackupsDir, safeFilename);
+        if (!filePath.startsWith(baseBackupsDir + path.sep) || !safeFilename.endsWith(".json")) {
+          return res.status(400).json({ error: "Nombre de archivo de respaldo inválido." });
+        }
         if (!fs.existsSync(filePath)) {
           return res.status(404).json({ error: "El archivo de respaldo seleccionado no existe en el servidor." });
         }
@@ -699,7 +715,7 @@ async function startServer() {
   }, AUTO_BACKUP_CHECK_INTERVAL);
 
   // Auto-backup configuration endpoints
-  app.get("/api/backup/auto-schedule", (_req, res) => {
+  app.get("/api/backup/auto-schedule", requireAuth, requireRole(["Admin", "Contador"]), (_req: AuthRequest, res) => {
     const nextIntervalMs = autoBackupConfig.frequency === '6h' 
       ? 6 * 3600 * 1000 
       : autoBackupConfig.frequency === 'weekly' 
@@ -717,7 +733,7 @@ async function startServer() {
     });
   });
 
-  app.post("/api/backup/auto-schedule", (req, res) => {
+  app.post("/api/backup/auto-schedule", requireAuth, requireRole(["Admin"]), (req: AuthRequest, res) => {
     try {
       const { enabled, frequency, retentionCount } = req.body;
       if (typeof enabled === 'boolean') autoBackupConfig.enabled = enabled;
@@ -736,7 +752,7 @@ async function startServer() {
     }
   });
 
-  app.post("/api/backup/trigger-auto-backup", async (_req, res) => {
+  app.post("/api/backup/trigger-auto-backup", requireAuth, requireRole(["Admin"]), async (_req: AuthRequest, res) => {
     try {
       const snapshot = await executeAutoBackupRoutine('ejecucion_manual');
       res.json({
@@ -751,7 +767,7 @@ async function startServer() {
   });
 
   // Get raw Supabase SQL script
-  app.get("/api/db/schema-sql", (_req, res) => {
+  app.get("/api/db/schema-sql", requireAuth, requireRole(["Admin", "Contador"]), (_req: AuthRequest, res) => {
     try {
       const sqlPath = path.resolve("./supabase_schema.sql");
       if (fs.existsSync(sqlPath)) {
@@ -835,7 +851,7 @@ async function startServer() {
   }
 
   // API endpoint para cálculo de costos de producción en el Backend
-  app.post("/api/manufacturing/calculate-cost", (req, res) => {
+  app.post("/api/manufacturing/calculate-cost", requireAuth, (req: AuthRequest, res) => {
     try {
       const { items, productionHours, laborHourlyRate, overheadHourlyRate } = req.body;
       if (!Array.isArray(items)) {
@@ -860,7 +876,7 @@ async function startServer() {
   });
 
   // --- MÓDULO DE FIJACIÓN DE PRECIOS Y UTILIDADES (PRICING ENGINE) ---
-  app.post("/api/pricing/calculate", (req, res) => {
+  app.post("/api/pricing/calculate", requireAuth, (req: AuthRequest, res) => {
     try {
       const {
         costo_unitario_produccion,
@@ -893,7 +909,7 @@ async function startServer() {
   });
 
   // --- MÓDULO DE FORMULACIÓN QUÍMICA (CÁLCULO AUTOMÁTICO DE KOH COMERCIAL Y SUPERFAT) ---
-  app.post("/api/formulation/calculate-koh", (req, res) => {
+  app.post("/api/formulation/calculate-koh", requireAuth, (req: AuthRequest, res) => {
     try {
       const {
         cantidad_aceite_g,
@@ -998,7 +1014,7 @@ ${
   }
 
   // API endpoint for Smart AI ERP Advisory
-  app.post("/api/gemini/advisor", async (req, res) => {
+  app.post("/api/gemini/advisor", requireAuth, requireRole(["Admin", "Contador"]), async (req: AuthRequest, res) => {
     const { companyName, totals, productsCount, stockList, deficitsList, payrollSummary } = req.body;
 
     // Seguridad: La API Key se lee exclusivamente del entorno del servidor (process.env)

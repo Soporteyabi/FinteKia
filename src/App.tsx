@@ -3,6 +3,7 @@ import { toast } from "./context/ToastContext";
 import { getInitialState, saveStateToLocalStorage } from './store';
 import { AppState, Company, BOM, Voucher, ProductionOrder, QualityInspection, Product, InventoryItem, Tercero, Warehouse, Asset, BankAccount, BankTransaction, Budget, PayrollLog, UserProfile, TechServiceOrder, CardPaymentDetails } from './types';
 import { useAuth } from './context/AuthContext.tsx';
+import { apiFetch } from './utils/apiClient.ts';
 
 // Importing sub components
 import Sidebar, { THEMES_MAP } from './components/Sidebar';
@@ -42,6 +43,7 @@ export default function App() {
   const [state, setState] = useState<AppState>(getInitialState());
   const { 
     erpUser, 
+    idToken,
     isAuthenticated, 
     signOutUser, 
     loading: authLoading 
@@ -49,15 +51,21 @@ export default function App() {
   const [isCloudSqlSyncing, setIsCloudSqlSyncing] = useState(false);
   const [cloudSqlConnected, setCloudSqlConnected] = useState(true);
   const syncTimeoutRef = useRef<NodeJS.Timeout | null>(null);
+  const hasLoadedFromServerRef = useRef(false);
 
-  // Sync state with Cloud SQL on initial load
+  // Sync state with PostgreSQL only after authenticated session is established
   useEffect(() => {
+    if (!isAuthenticated || !idToken) {
+      hasLoadedFromServerRef.current = false;
+      return;
+    }
+
     let isMounted = true;
     const fetchCloudSqlData = async () => {
       try {
         setIsCloudSqlSyncing(true);
-        const res = await fetch('/api/erp/data');
-        if (!res.ok) throw new Error('Failed to query Cloud SQL');
+        const res = await apiFetch('/api/erp/data');
+        if (!res.ok) throw new Error('Failed to query PostgreSQL');
         const data = await res.json();
         
         if (isMounted) {
@@ -80,9 +88,10 @@ export default function App() {
                 ...extra,
               };
             });
-          } else {
-            // First time initialization: seed current initial data to Cloud SQL
-            await fetch('/api/erp/sync', {
+            hasLoadedFromServerRef.current = true;
+          } else if (erpUser?.role === 'Admin') {
+            // First time initialization by Admin: seed initial data to PostgreSQL
+            const seedRes = await apiFetch('/api/erp/sync', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -106,11 +115,17 @@ export default function App() {
                 }
               })
             });
+            if (seedRes.ok) {
+              hasLoadedFromServerRef.current = true;
+            }
+          } else {
+            hasLoadedFromServerRef.current = true;
           }
           setCloudSqlConnected(true);
         }
       } catch (err) {
         console.warn('Cloud SQL fetch notice:', err);
+        if (isMounted) setCloudSqlConnected(false);
       } finally {
         if (isMounted) setIsCloudSqlSyncing(false);
       }
@@ -118,7 +133,7 @@ export default function App() {
 
     fetchCloudSqlData();
     return () => { isMounted = false; };
-  }, []);
+  }, [isAuthenticated, idToken, erpUser?.role]);
 
   // Sincronizar usuario autenticado desde el servidor y validar vista inicial según rol RBAC
   useEffect(() => {
@@ -163,7 +178,7 @@ export default function App() {
   const [switchPinError, setSwitchPinError] = useState('');
   const [showThemeMenu, setShowThemeMenu] = useState(false);
 
-  // Save state immediately on modifications to local storage and debounce to Cloud SQL
+  // Save state immediately on modifications to local storage and debounce to PostgreSQL when authenticated
   useEffect(() => {
     saveStateToLocalStorage(state);
 
@@ -171,10 +186,14 @@ export default function App() {
       clearTimeout(syncTimeoutRef.current);
     }
 
+    if (!isAuthenticated || !idToken || !hasLoadedFromServerRef.current) {
+      return;
+    }
+
     syncTimeoutRef.current = setTimeout(async () => {
       try {
         setIsCloudSqlSyncing(true);
-        await fetch('/api/erp/sync', {
+        const res = await apiFetch('/api/erp/sync', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -198,6 +217,9 @@ export default function App() {
             }
           })
         });
+        if (!res.ok) {
+          throw new Error(`HTTP ${res.status}`);
+        }
         setCloudSqlConnected(true);
       } catch (err) {
         console.warn('Sync to Cloud SQL background error:', err);
@@ -209,7 +231,7 @@ export default function App() {
     return () => {
       if (syncTimeoutRef.current) clearTimeout(syncTimeoutRef.current);
     };
-  }, [state]);
+  }, [state, isAuthenticated, idToken]);
 
   const activeCompany = state.companies.find((co) => co.id === state.currentCompanyId) || state.companies[0];
 

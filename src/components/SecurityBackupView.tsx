@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { AppState, AuditLogEntry, BackupSnapshot } from '../types.ts';
 import { toast } from '../context/ToastContext';
+import { apiFetch } from '../utils/apiClient.ts';
 
 interface SecurityBackupViewProps {
   state: AppState;
@@ -59,7 +60,7 @@ export default function SecurityBackupView({
 
   const fetchAutoConfig = async () => {
     try {
-      const res = await fetch('/api/backup/auto-schedule');
+      const res = await apiFetch('/api/backup/auto-schedule');
       if (res.ok) {
         const data = await res.json();
         if (data.config) setAutoBackupConfig(data.config);
@@ -73,7 +74,7 @@ export default function SecurityBackupView({
   const handleSaveAutoConfig = async () => {
     try {
       setSavingAutoConfig(true);
-      const res = await fetch('/api/backup/auto-schedule', {
+      const res = await apiFetch('/api/backup/auto-schedule', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(autoBackupConfig)
@@ -92,7 +93,7 @@ export default function SecurityBackupView({
   const handleTriggerAutoBackup = async () => {
     try {
       setTriggeringAutoBackup(true);
-      const res = await fetch('/api/backup/trigger-auto-backup', { method: 'POST' });
+      const res = await apiFetch('/api/backup/trigger-auto-backup', { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al ejecutar respaldo');
       toast.success('Ciclo de respaldo automático ejecutado satisfactoriamente.', 'Snapshot Creado');
@@ -109,7 +110,7 @@ export default function SecurityBackupView({
   const fetchSnapshots = async () => {
     try {
       setLoadingSnapshots(true);
-      const res = await fetch('/api/backup/snapshots');
+      const res = await apiFetch('/api/backup/snapshots');
       if (res.ok) {
         const data = await res.json();
         setServerSnapshots(data);
@@ -150,8 +151,11 @@ export default function SecurityBackupView({
   const handleDownloadBackup = async () => {
     try {
       toast.info('Generando archivo de respaldo criptográfico...', 'Copia de Seguridad');
-      const res = await fetch('/api/backup/export');
-      if (!res.ok) throw new Error('Error al generar respaldo en el servidor');
+      const res = await apiFetch('/api/backup/export');
+      if (!res.ok) {
+        const errData = await res.json().catch(() => ({}));
+        throw new Error(errData.error || 'Error al generar respaldo en el servidor');
+      }
       
       const blob = await res.blob();
       const url = window.URL.createObjectURL(blob);
@@ -193,10 +197,10 @@ export default function SecurityBackupView({
   const handleCreateServerSnapshot = async () => {
     try {
       setCreatingSnapshot(true);
-      const res = await fetch('/api/backup/create-snapshot', {
+      const res = await apiFetch('/api/backup/create-snapshot', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ user: state.currentUser.name })
+        body: JSON.stringify({})
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Error al crear snapshot');
@@ -255,18 +259,19 @@ export default function SecurityBackupView({
 
   // 5. Execute Restore
   const handleConfirmRestore = async () => {
-    if (restorePin.trim() !== '1234') {
-      setRestorePinError('PIN de Administrador incorrecto (Predeterminado: 1234).');
+    if (!restorePin.trim()) {
+      setRestorePinError('Ingrese su contraseña de Administrador o el PIN de respaldo configurado.');
       return;
     }
 
     try {
       setIsRestoring(true);
-      const res = await fetch('/api/backup/restore', {
+      const res = await apiFetch('/api/backup/restore', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           adminPin: restorePin.trim(),
+          adminPassword: restorePin.trim(),
           payload: restoreFile,
           filename: restoreServerFilename
         })
@@ -280,7 +285,7 @@ export default function SecurityBackupView({
 
       addAuditLog({
         action: 'BACKUP_RESTORED',
-        details: `Restauración de base de datos efectuada desde: ${restoreFileName}. Validada con PIN de Administrador.`,
+        details: `Restauración de base de datos efectuada desde: ${restoreFileName}. Validada en servidor por Administrador.`,
         severity: 'critical'
       });
 
@@ -605,7 +610,7 @@ export default function SecurityBackupView({
                   isLight ? 'bg-amber-50 border-amber-200 text-amber-900' : 'bg-amber-500/10 border-amber-500/20 text-amber-300'
                 }`}>
                   <i className="ri-alert-line text-sm shrink-0"></i>
-                  <span>Requiere obligatoriamente autorización con el <strong>PIN de Administrador (1234)</strong>.</span>
+                  <span>Requiere autorización verificada en servidor con tu <strong>contraseña de Administrador o PIN de respaldo</strong>.</span>
                 </div>
               </div>
 
@@ -1098,10 +1103,10 @@ export default function SecurityBackupView({
               <div className="p-3 rounded-xl border bg-slate-50 dark:bg-slate-800/40 border-slate-200 dark:border-slate-700/60">
                 <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
                   <i className="ri-shield-check-line text-blue-500"></i>
-                  PIN de Seguridad Maestro
+                  Autorización Reforzada para Restauración
                 </h4>
                 <p className="text-[11px] text-slate-500 mt-1">
-                  El PIN predeterminado de autorización administrativa es <strong>1234</strong>. Este código es indispensable para ejecutar restauraciones masivas de datos o alternar de organización en roles no autorizados.
+                  Las restauraciones masivas de datos requieren sesión activa de Administrador y validación criptográfica en el servidor mediante su contraseña personal o el código <code className="font-mono">BACKUP_ADMIN_PIN</code>.
                 </p>
               </div>
             </div>
@@ -1147,18 +1152,17 @@ export default function SecurityBackupView({
               <div className="space-y-1.5">
                 <label className="text-[10.5px] font-black uppercase text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                   <i className="ri-lock-password-line text-amber-500"></i>
-                  PIN de Administrador Requerido:
+                  Contraseña de Administrador o PIN de Respaldo:
                 </label>
                 <input
                   type="password"
-                  maxLength={6}
                   value={restorePin}
                   onChange={(e) => {
                     setRestorePin(e.target.value);
                     setRestorePinError('');
                   }}
-                  placeholder="Ingrese PIN (Predeterminado: 1234)"
-                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-center font-mono font-black text-sm tracking-widest text-slate-900 dark:text-white outline-none focus:border-amber-500"
+                  placeholder="Ingrese contraseña de Admin o PIN configurado"
+                  className="w-full bg-slate-50 dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-center font-mono font-bold text-sm text-slate-900 dark:text-white outline-none focus:border-amber-500"
                 />
                 {restorePinError && (
                   <p className="text-[10px] text-rose-600 dark:text-rose-400 font-bold text-center">

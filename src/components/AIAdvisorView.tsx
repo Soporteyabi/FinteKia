@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { Company, Voucher, InventoryItem, Product } from '../types';
+import { apiFetch } from '../utils/apiClient';
 
 interface AIAdvisorViewProps {
   currentCompany: Company;
@@ -68,7 +69,7 @@ export default function AIAdvisorView({
         payrollSummary: []
       };
 
-      const response = await fetch('/api/gemini/advisor', {
+      const response = await apiFetch('/api/gemini/advisor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)

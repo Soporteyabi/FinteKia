@@ -340,6 +340,41 @@ export async function authenticateWithPassword(
   return { user: authoritativeUser, token, expiresAt };
 }
 
+export async function verifyBackupAuthorization(
+  adminEmail: string,
+  credentialInput: string
+): Promise<boolean> {
+  const secret = (credentialInput || '').trim();
+  if (!secret) return false;
+
+  const configuredPin = process.env.BACKUP_ADMIN_PIN?.trim() || '';
+  if (configuredPin.length >= 4) {
+    const a = Buffer.from(secret, 'utf8');
+    const b = Buffer.from(configuredPin, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return true;
+    }
+  }
+
+  const envAdminPass = getConfiguredEnvAdminPassword();
+  if (envAdminPass) {
+    const a = Buffer.from(secret, 'utf8');
+    const b = Buffer.from(envAdminPass, 'utf8');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return true;
+    }
+  }
+
+  const email = adminEmail.toLowerCase().trim();
+  const creds = await loadCredentialsMap();
+  const stored = creds[email];
+  if (stored?.passwordHash && verifyPassword(secret, stored.passwordHash)) {
+    return true;
+  }
+
+  return false;
+}
+
 export async function registerStandardUser(params: {
   name: string;
   email: string;

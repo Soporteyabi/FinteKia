@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Company, ElectronicBillingConfig } from '../types';
 import { DianHabilitationAssistant, QuickDianTestSection } from './invoicing';
 import { toast } from '../context/ToastContext';
+import { apiFetch } from '../utils/apiClient';
 
 interface AlanubeConfigViewProps {
   currentCompany: Company;
@@ -361,11 +362,14 @@ export default function AlanubeConfigView({
     setIsTestingPagination(true);
     try {
       const [resPag, resPart] = await Promise.all([
-        fetch('/api/erp/transactions/paginated?page=1&limit=50'),
-        fetch('/api/erp/sync/historical-partitions')
+        apiFetch('/api/erp/transactions/paginated?page=1&limit=50'),
+        apiFetch('/api/erp/sync/historical-partitions')
       ]);
       const dataPag = await resPag.json();
       const dataPart = await resPart.json();
+      if (!resPag.ok || !resPart.ok) {
+        throw new Error(dataPag?.error || dataPart?.error || 'Acceso no autorizado a sincronización paginada.');
+      }
       setPaginationResult({
         paginated: dataPag,
         partitions: dataPart,

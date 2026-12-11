@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { supabase, testSupabaseConnection } from '../lib/supabase.ts';
+import { apiFetch } from '../utils/apiClient.ts';
 
 interface TableInfo {
   name: string;
@@ -62,8 +63,11 @@ export default function DatabaseView({ theme = 'zinc_classic' }: DatabaseViewPro
     try {
       setLoading(true);
       setError(null);
-      const res = await fetch('/api/db/inspector');
-      if (!res.ok) throw new Error('Error al consultar datos de la base de datos');
+      const res = await apiFetch('/api/db/inspector');
+      if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        throw new Error(errBody.error || 'Error al consultar datos de la base de datos');
+      }
       const data = await res.json();
       setInspectorData(data);
     } catch (err: any) {
@@ -75,7 +79,7 @@ export default function DatabaseView({ theme = 'zinc_classic' }: DatabaseViewPro
 
   const fetchSql = async () => {
     try {
-      const res = await fetch('/api/db/schema-sql');
+      const res = await apiFetch('/api/db/schema-sql');
       if (res.ok) {
         const text = await res.text();
         setSqlContent(text);
