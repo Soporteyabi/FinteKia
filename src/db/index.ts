@@ -11,11 +11,23 @@ declare global {
 export const createPool = () => {
   if (!global._postgresPool) {
     const connectionString = process.env.DATABASE_URL;
+    const isLocalConnection = Boolean(
+      connectionString && (connectionString.includes('localhost') || connectionString.includes('127.0.0.1'))
+    );
+    const sslRejectUnauthorized = process.env.PG_SSL_REJECT_UNAUTHORIZED === 'true';
+    const sslCa = process.env.PG_SSL_CA?.trim();
+
     global._postgresPool = connectionString
       ? new Pool({
           connectionString,
-          ssl: connectionString.includes('localhost') ? false : { rejectUnauthorized: false },
+          ssl: isLocalConnection
+            ? false
+            : {
+                rejectUnauthorized: sslRejectUnauthorized || Boolean(sslCa),
+                ...(sslCa ? { ca: sslCa } : {}),
+              },
           max: 10,
+          idleTimeoutMillis: 30000,
           connectionTimeoutMillis: 15000,
         })
       : new Pool({
@@ -24,6 +36,7 @@ export const createPool = () => {
           password: process.env.SQL_PASSWORD,
           database: process.env.SQL_DB_NAME,
           max: 10,
+          idleTimeoutMillis: 30000,
           connectionTimeoutMillis: 15000,
         });
 

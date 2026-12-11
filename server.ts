@@ -17,7 +17,7 @@ import {
   registerStandardUser,
   verifyBackupAuthorization,
 } from "./src/lib/authService.ts";
-import { getErpData, saveErpData, getDbInspectorData } from "./src/db/erp.ts";
+import { getErpData, saveErpData, getDbInspectorData, getDbHealthStats } from "./src/db/erp.ts";
 import { calculatePricingAndProfitability } from "./src/utils/pricingEngine.ts";
 import { calculateKohComercial } from "./src/utils/saponificationEngine.ts";
 
@@ -246,6 +246,17 @@ async function startServer() {
     } catch (error: any) {
       console.error("Failed to fetch database inspector data:", error);
       res.status(500).json({ error: error.message || "Failed to inspect database" });
+    }
+  });
+
+  // Get Authenticated PostgreSQL / Supabase Health & RLS Diagnostics
+  app.get("/api/db/health", requireAuth, requireRole(["Admin", "Contador"]), async (_req: AuthRequest, res) => {
+    try {
+      const stats = await getDbHealthStats();
+      res.json(stats);
+    } catch (error: any) {
+      console.error("Database health check failed:", error);
+      res.status(500).json({ success: false, error: "Error verificando conexión a PostgreSQL." });
     }
   });
 

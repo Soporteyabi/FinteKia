@@ -173,7 +173,7 @@ VALUES
   'tecnologia_servicios',
   false,
   true,
-  '{"prefix": "FE", "apiToken": "fk_live_9a87d6e5c4b3a2_token_auth", "environment": "produccion", "providerNit": "901.324.558-1", "providerName": "Factus", "providerType": "tercero_proveedor", "autoSendEmail": true, "resolutionDate": "2026-01-15", "resolutionNumber": "187640000099", "authorizedRangeTo": 10000, "authorizedRangeFrom": 101}',
+  '{"prefix": "FE", "apiToken": "", "environment": "produccion", "providerNit": "901.324.558-1", "providerName": "Factus", "providerType": "tercero_proveedor", "autoSendEmail": true, "resolutionDate": "2026-01-15", "resolutionNumber": "187640000099", "authorizedRangeTo": 10000, "authorizedRangeFrom": 101}',
   '{"smmlv": 1750905, "auxTransporte": 249095}'
 ),
 (
@@ -188,7 +188,7 @@ VALUES
   'tecnologia_servicios',
   false,
   true,
-  '{"prefix": "FE", "apiToken": "fk_live_9a87d6e5c4b3a2_token_auth", "environment": "produccion", "providerNit": "901.324.558-1", "providerName": "Factus", "providerType": "tercero_proveedor", "autoSendEmail": true, "resolutionDate": "2026-01-15", "resolutionNumber": "187640000099", "authorizedRangeTo": 10000, "authorizedRangeFrom": 101}',
+  '{"prefix": "FE", "apiToken": "", "environment": "produccion", "providerNit": "901.324.558-1", "providerName": "Factus", "providerType": "tercero_proveedor", "autoSendEmail": true, "resolutionDate": "2026-01-15", "resolutionNumber": "187640000099", "authorizedRangeTo": 10000, "authorizedRangeFrom": 101}',
   '{"smmlv": 1423500, "auxTransporte": 172000}'
 )
 ON CONFLICT (id) DO UPDATE SET 
@@ -196,10 +196,12 @@ ON CONFLICT (id) DO UPDATE SET
   nit = EXCLUDED.nit,
   slogan = EXCLUDED.slogan;
 
--- Insertar Usuario Administrador
-INSERT INTO public.users (email, name, role, cargo, active)
-VALUES ('quinoneswash70@gmail.com', 'Washington Quiñones', 'Admin', 'Director General & Auditor', true)
-ON CONFLICT (uid) DO NOTHING;
+-- Insertar Usuario Administrador inicial (idempotente)
+INSERT INTO public.users (uid, email, name, role, cargo, active)
+SELECT 'usr-admin-yabi-1', 'quinoneswash70@gmail.com', 'Washington Quiñones', 'Admin', 'Director General & Auditor', true
+WHERE NOT EXISTS (
+  SELECT 1 FROM public.users WHERE lower(email) = 'quinoneswash70@gmail.com'
+);
 
 -- Insertar Productos Tecnológicos de Base
 INSERT INTO public.products (id, company_id, name, sku, cost, price, tax, type, brand, model)
@@ -208,6 +210,48 @@ VALUES
 ('prod-2', 'co-1781210729382', 'Mantenimiento Preventivo & Correctivo de Equipos', 'SRV-MANT-01', 40000, 120000, 19, 'servicio', 'FinteKia', 'Pro'),
 ('prod-3', 'co-1', 'Licencia FinteKia ERP Cloud Anual', 'LIC-FK-01', 100000, 450000, 19, 'servicio', 'FinteKia', 'Enterprise')
 ON CONFLICT (id) DO NOTHING;
+
+-- ==============================================================================
+-- 12. SEGURIDAD ROW LEVEL SECURITY (RLS) ESTRICTA
+-- ==============================================================================
+ALTER TABLE public.companies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.terceros ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.vouchers ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+
+REVOKE ALL ON TABLE public.companies FROM anon, authenticated;
+REVOKE ALL ON TABLE public.users FROM anon, authenticated;
+REVOKE ALL ON TABLE public.company_users FROM anon, authenticated;
+REVOKE ALL ON TABLE public.terceros FROM anon, authenticated;
+REVOKE ALL ON TABLE public.products FROM anon, authenticated;
+REVOKE ALL ON TABLE public.vouchers FROM anon, authenticated;
+REVOKE ALL ON TABLE public.inventory FROM anon, authenticated;
+REVOKE ALL ON TABLE public.bank_accounts FROM anon, authenticated;
+REVOKE ALL ON TABLE public.app_settings FROM anon, authenticated;
+
+DROP POLICY IF EXISTS "service_role_only_companies" ON public.companies;
+CREATE POLICY "service_role_only_companies" ON public.companies FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_users" ON public.users;
+CREATE POLICY "service_role_only_users" ON public.users FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_company_users" ON public.company_users;
+CREATE POLICY "service_role_only_company_users" ON public.company_users FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_terceros" ON public.terceros;
+CREATE POLICY "service_role_only_terceros" ON public.terceros FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_products" ON public.products;
+CREATE POLICY "service_role_only_products" ON public.products FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_vouchers" ON public.vouchers;
+CREATE POLICY "service_role_only_vouchers" ON public.vouchers FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_inventory" ON public.inventory;
+CREATE POLICY "service_role_only_inventory" ON public.inventory FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_bank_accounts" ON public.bank_accounts;
+CREATE POLICY "service_role_only_bank_accounts" ON public.bank_accounts FOR ALL TO service_role USING (true) WITH CHECK (true);
+DROP POLICY IF EXISTS "service_role_only_app_settings" ON public.app_settings;
+CREATE POLICY "service_role_only_app_settings" ON public.app_settings FOR ALL TO service_role USING (true) WITH CHECK (true);
 
 -- Verificación de tablas creadas
 SELECT table_name, (SELECT count(*) FROM information_schema.columns WHERE table_name=t.table_name) as num_columns

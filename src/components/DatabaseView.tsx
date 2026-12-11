@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
-import { supabase, testSupabaseConnection } from '../lib/supabase.ts';
+import { testSupabaseConnection } from '../lib/supabase.ts';
+import { useAuth } from '../context/AuthContext.tsx';
 import { apiFetch } from '../utils/apiClient.ts';
 
 interface TableInfo {
@@ -20,6 +21,7 @@ interface DatabaseViewProps {
 }
 
 export default function DatabaseView({ theme = 'zinc_classic' }: DatabaseViewProps) {
+  const { erpUser } = useAuth();
   const [inspectorData, setInspectorData] = useState<InspectorData | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -163,14 +165,14 @@ export default function DatabaseView({ theme = 'zinc_classic' }: DatabaseViewPro
             <span className="text-slate-400 block text-[10px] uppercase font-semibold">Base de Datos Activa</span>
             <span className="text-white font-mono font-bold flex items-center gap-1.5 mt-0.5 truncate">
               <i className="ri-folder-shield-2-line text-amber-400"></i>
-              cloud_sql_development_database
+              {inspectorData?.databaseName || 'PostgreSQL / Supabase'}
             </span>
           </div>
           <div className="bg-slate-900/60 rounded-xl p-3 border border-slate-800">
             <span className="text-slate-400 block text-[10px] uppercase font-semibold">Usuario Autenticado</span>
             <span className="text-sky-300 font-mono font-bold flex items-center gap-1.5 mt-0.5 truncate">
               <i className="ri-user-star-line text-sky-400"></i>
-              quinoneswash70@gmail.com
+              {erpUser?.email || 'Sesión no iniciada'}
             </span>
           </div>
         </div>
@@ -685,7 +687,7 @@ export default function DatabaseView({ theme = 'zinc_classic' }: DatabaseViewPro
                   <span className="text-[10px] bg-slate-800 px-2 py-0.5 rounded text-slate-300 font-bold">RBAC</span>
                 </div>
                 <p className="text-[11px] text-slate-400">
-                  Usuarios del sistema, roles (SuperAdmin, Admin, Contador, Operador) y credenciales de acceso unificado.
+                  Usuarios del sistema, roles RBAC (Admin, Contador, Vendedor, Operario) y estado de acceso verificado en PostgreSQL.
                 </p>
                 <div className="text-[10px] text-slate-500 font-mono">
                   PK: id (SERIAL), uid (TEXT)
@@ -875,9 +877,10 @@ export default function DatabaseView({ theme = 'zinc_classic' }: DatabaseViewPro
 
               <button
                 onClick={() => {
-                  const rlsSql = `-- Habilitar RLS en tablas públicas
+                  const rlsSql = `-- Habilitar RLS estricto en todas las tablas públicas
 ALTER TABLE public.companies ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.users ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.company_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.terceros ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.products ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.vouchers ENABLE ROW LEVEL SECURITY;
@@ -885,14 +888,38 @@ ALTER TABLE public.inventory ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.bank_accounts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
 
-CREATE POLICY "Permitir acceso a companies" ON public.companies FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a users" ON public.users FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a terceros" ON public.terceros FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a products" ON public.products FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a vouchers" ON public.vouchers FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a inventory" ON public.inventory FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a bank_accounts" ON public.bank_accounts FOR ALL USING (true);
-CREATE POLICY "Permitir acceso a app_settings" ON public.app_settings FOR ALL USING (true);`;
+-- Eliminar políticas abiertas heredadas
+DROP POLICY IF EXISTS "Permitir lectura publica a companies" ON public.companies;
+DROP POLICY IF EXISTS "Permitir escritura autorizada a companies" ON public.companies;
+DROP POLICY IF EXISTS "Permitir acceso a users" ON public.users;
+DROP POLICY IF EXISTS "Permitir acceso a terceros" ON public.terceros;
+DROP POLICY IF EXISTS "Permitir acceso a products" ON public.products;
+DROP POLICY IF EXISTS "Permitir acceso a vouchers" ON public.vouchers;
+DROP POLICY IF EXISTS "Permitir acceso a inventory" ON public.inventory;
+DROP POLICY IF EXISTS "Permitir acceso a bank_accounts" ON public.bank_accounts;
+DROP POLICY IF EXISTS "Permitir acceso a app_settings" ON public.app_settings;
+
+-- Bloquear acceso directo vía PostgREST público (anon / authenticated)
+REVOKE ALL ON TABLE public.companies FROM anon, authenticated;
+REVOKE ALL ON TABLE public.users FROM anon, authenticated;
+REVOKE ALL ON TABLE public.company_users FROM anon, authenticated;
+REVOKE ALL ON TABLE public.terceros FROM anon, authenticated;
+REVOKE ALL ON TABLE public.products FROM anon, authenticated;
+REVOKE ALL ON TABLE public.vouchers FROM anon, authenticated;
+REVOKE ALL ON TABLE public.inventory FROM anon, authenticated;
+REVOKE ALL ON TABLE public.bank_accounts FROM anon, authenticated;
+REVOKE ALL ON TABLE public.app_settings FROM anon, authenticated;
+
+-- Solo permitir acceso al backend autorizado (service_role / PostgreSQL del servidor)
+CREATE POLICY "service_role_only_companies" ON public.companies FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_users" ON public.users FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_company_users" ON public.company_users FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_terceros" ON public.terceros FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_products" ON public.products FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_vouchers" ON public.vouchers FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_inventory" ON public.inventory FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_bank_accounts" ON public.bank_accounts FOR ALL TO service_role USING (true) WITH CHECK (true);
+CREATE POLICY "service_role_only_app_settings" ON public.app_settings FOR ALL TO service_role USING (true) WITH CHECK (true);`;
                   navigator.clipboard.writeText(rlsSql);
                   setCopiedRlsSql(true);
                   setTimeout(() => setCopiedRlsSql(false), 2500);
